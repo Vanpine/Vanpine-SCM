@@ -1,5 +1,5 @@
 """
-SRM AI Service 鉴权模块
+SCM AI Service 鉴权模块
 所有非 /api/health 端点校验 X-API-Key 头，防止 Python 服务在公网裸奔被未授权调用。
 鉴权 token 从环境变量 AI_SERVICE_TOKEN 读取，与 DeepSeek/Embedding 密钥解耦。
 """

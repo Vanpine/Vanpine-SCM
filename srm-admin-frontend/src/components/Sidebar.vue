@@ -16,7 +16,7 @@
         <span
           v-if="!isCollapse"
           class="logo-title"
-        >Vanpine SRM</span>
+        >Vanpine SCM</span>
       </transition>
     </router-link>
 

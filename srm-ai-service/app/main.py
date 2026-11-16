@@ -1,5 +1,5 @@
 """
-SRM AI Service - FastAPI Application Entry Point
+SCM AI Service - FastAPI Application Entry Point
 Start: uvicorn app.main:app --host 127.0.0.1 --port 8100
 """
 import logging  # Python 标准日志模块
@@ -49,14 +49,14 @@ logging.getLogger("httpx").setLevel(logging.WARNING)  # HTTP 客户端日志
 logging.getLogger("urllib3").setLevel(logging.WARNING)  # urllib 日志
 
 logger = logging.getLogger("srm-ai")  # 项目专用日志器
-logger.info("SRM AI Service starting...")  # 启动日志
+logger.info("SCM AI Service starting...")  # 启动日志
 
 # ==================== FastAPI 应用 ====================
 
 app = FastAPI(
-    title="SRM AI Service",  # Swagger 文档标题
+    title="SCM AI Service",  # Swagger 文档标题
     version="1.0.0",  # 语义版本号
-    description="Vanpine SRM AI Platform - Smart Matching, Risk Prediction, Inventory Alert",
+    description="Vanpine SCM AI Platform - Smart Matching, Risk Prediction, Inventory Alert",
 )
 
 # 注册 X-API-Key 鉴权中间件（/api/health 豁免，其余端点须带 token）

@@ -1,5 +1,5 @@
 /**
- * SRM Admin - 入驻申请 API
+ * SCM Admin - 入驻申请 API
  * 后端路径: /api/admin/applications
  */
 import request from './request'

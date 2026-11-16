@@ -1,5 +1,5 @@
 /**
- * SRM Admin - 文件上传 API
+ * SCM Admin - 文件上传 API
  */
 import request from './request'
 

@@ -21,10 +21,6 @@ import java.util.List;
 @Schema(description = "提交入驻申请")
 public class SubmitApplicationDTO {
 
-    @NotBlank(message = "护照UUID不能为空")
-    @Schema(description = "AI世界护照用户UUID", example = "uuid-xxx")
-    private String passportUuid;
-
     @NotEmpty(message = "申请身份不能为空")
     @Schema(description = "申请身份 buyer / supplier", example = "[\"buyer\", \"supplier\"]")
     private List<String> role;

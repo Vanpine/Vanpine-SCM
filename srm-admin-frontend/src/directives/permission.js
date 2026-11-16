@@ -1,5 +1,5 @@
 /**
- * SRM Admin - 权限指令 v-permission
+ * SCM Admin - 权限指令 v-permission
  * 用法: <el-button v-permission="'user:delete'">删除</el-button>
  *       <el-button v-permission="['user:delete', 'user:update']">操作</el-button>
  */

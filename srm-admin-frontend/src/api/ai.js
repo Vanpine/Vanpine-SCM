@@ -1,5 +1,5 @@
 /**
- * SRM Admin - AI 对话机器人 API
+ * SCM Admin - AI 对话机器人 API
  * 后端路径: /api/admin/ai/**
  * CRUD 走 request（axios）；流式对话走原生 fetch（axios 拦截器不支持流式读取）
  */

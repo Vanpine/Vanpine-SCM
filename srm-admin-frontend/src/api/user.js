@@ -1,5 +1,5 @@
 /**
- * SRM Admin - 用户管理 API
+ * SCM Admin - 用户管理 API
  */
 import request from './request'
 

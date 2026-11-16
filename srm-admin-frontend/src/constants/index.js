@@ -1,5 +1,5 @@
 /**
- * SRM Admin - 系统常量
+ * SCM Admin - 系统常量
  */
 
 /** localStorage 键名 */

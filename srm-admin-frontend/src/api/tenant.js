@@ -1,5 +1,5 @@
 /**
- * SRM Admin - 租户管理 API
+ * SCM Admin - 租户管理 API
  */
 import request from './request'
 

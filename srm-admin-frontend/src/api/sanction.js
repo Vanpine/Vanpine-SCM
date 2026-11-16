@@ -1,5 +1,5 @@
 /**
- * SRM Admin - 制裁筛查 API
+ * SCM Admin - 制裁筛查 API
  * 后端路径: /api/admin/sanction
  */
 import request from './request'

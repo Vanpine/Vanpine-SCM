@@ -1,5 +1,5 @@
 /**
- * SRM Admin - ESLint 配置（Flat Config）
+ * SCM Admin - ESLint 配置（Flat Config）
  * Vue 3 + ES2021
  *
  * 命令行：

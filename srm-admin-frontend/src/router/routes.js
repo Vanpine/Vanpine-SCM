@@ -1,5 +1,5 @@
 /**
- * SRM Admin - 路由表
+ * SCM Admin - 路由表
  * 路由 path 必须与后端 menu.menu_path 严格一致
  * 业务页统一挂在同一个 AdminLayout 下，避免切菜单时整页重挂导致组件叠显
  */

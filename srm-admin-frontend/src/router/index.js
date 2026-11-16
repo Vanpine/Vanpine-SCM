@@ -1,5 +1,5 @@
 /**
- * SRM Admin - 路由实例
+ * SCM Admin - 路由实例
  * 包含导航守卫：Token 校验 → 用户信息恢复 → 菜单加载 → 权限判断
  */
 import { createRouter, createWebHistory } from 'vue-router'

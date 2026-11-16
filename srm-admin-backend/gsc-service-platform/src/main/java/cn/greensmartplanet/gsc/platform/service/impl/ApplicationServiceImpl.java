@@ -10,8 +10,6 @@ import cn.greensmartplanet.gsc.common.exception.BizException;
 import cn.greensmartplanet.gsc.common.exception.ErrorCode;
 import cn.greensmartplanet.gsc.common.util.CurrencyAmountValidator;
 import cn.greensmartplanet.gsc.common.util.DdPackageCatalog;
-import cn.greensmartplanet.gsc.framework.auth.PassportClient;
-import cn.greensmartplanet.gsc.framework.auth.PassportUserInfo;
 import cn.greensmartplanet.gsc.framework.mail.MailService;
 import cn.greensmartplanet.gsc.framework.oss.OssService;
 import cn.greensmartplanet.gsc.platform.client.CorporatePaymentClient;
@@ -56,7 +54,7 @@ import java.util.Map;
  * <p>
  * 负责以下业务流程：
  * <ol>
- *   <li><b>入驻申请</b>：官网提交 → AI护照校验 → 实名检查 → 查重 → 入库</li>
+ *   <li><b>入驻申请</b>：官网提交 → 查重 → 入库</li>
  *   <li><b>审核</b>：通过 → 创建租户 + 管理员账号 + 尽调记录；驳回 → 发邮件通知</li>
  *   <li><b>尽调</b>：用户填表单 → 支付 → 分配事务所 → 事务所核查 → 提交结果</li>
  *   <li><b>核查清单</b>：按套餐动态生成核查项，事务所逐项勾选</li>
@@ -101,7 +99,6 @@ public class ApplicationServiceImpl implements ApplicationService {
 
     // ---- 外部服务注入 ----
     private final PasswordEncoder passwordEncoder;       // 密码加密（创建用户时用）
-    private final PassportClient passportClient;         // AI护照服务（校验用户身份）
     private final MailService mailService;               // 邮件服务（审核通知、事务所通知）
     private final OssService ossService;                 // 组装尽调 VO 时按 oss_key 现签附件 URL
     private final NotificationService notificationService; // 站内通知服务（platform 域直写落库，不走 MQ）
@@ -296,37 +293,29 @@ public class ApplicationServiceImpl implements ApplicationService {
      * <p>
      * 完整流程：
      * <ol>
-     *   <li>AI护照校验用户身份（验证 token 有效性 + 实名信息）</li>
-     *   <li>实名认证检查（护照必须已完成实名认证）</li>
-     *   <li>查重：同一 passport_uuid 不可重复提交待审核/已通过的申请</li>
+     *   <li>查重：同一企业注册号不可重复提交待审核/已通过的申请</li>
      *   <li>组装申请实体（按买卖家角色分别填充字段）</li>
      *   <li>入库：驳回后重提交走 UPDATE，新申请走 INSERT</li>
      * </ol>
      *
      * @param dto 前端提交的入驻申请数据
      * @return {applicationId, status, createdAt}
-     * @throws BizException PASSPORT_NOT_VERIFIED（未实名）、APPLICATION_DUPLICATE（重复提交）
+     * @throws BizException APPLICATION_DUPLICATE（重复提交）
      */
     @Override
     @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> submit(SubmitApplicationDTO dto) {
-        // 1. AI护照校验：验证 token 有效性，获取护照用户信息（姓名、邮箱、手机等）
-        PassportUserInfo passportUser = passportClient.verifyUser(dto.getPassportUuid());
-        // 1a. 实名认证检查：未实名认证的用户不允许提交入驻申请
-        if (!passportUser.isIdVerified()) {
-            throw new BizException(ErrorCode.PASSPORT_NOT_VERIFIED);
-        }
-
-        // 2. 查重：同一护照已有非驳回记录则拒绝重复提交
-        Application existing = applicationMapper.selectByPassportUuid(dto.getPassportUuid());
+        // 1. 查重：同一企业注册号已有非驳回记录则拒绝重复提交
+        Application existing = applicationMapper.selectOne(new LambdaQueryWrapper<Application>()
+                .eq(Application::getRegNumber, dto.getCompany().getRegNumber()));
         if (existing != null && !ApplicationStatus.REJECTED.getCode().equals(existing.getStatus())) {
             throw new BizException(ErrorCode.APPLICATION_DUPLICATE);
         }
 
-        // 3. 判断是否是驳回后重新提交（复用旧记录，不新建）
+        // 2. 判断是否是驳回后重新提交（复用旧记录，不新建）
         boolean isResubmit = existing != null;
 
-        // 4. 从 DTO 中提取嵌套对象，方便后续赋值
+        // 3. 从 DTO 中提取嵌套对象，方便后续赋值
         SubmitApplicationDTO.CompanyInfo company = dto.getCompany();         // 公司基本信息
         SubmitApplicationDTO.ContactInfo contact = dto.getContact();         // 联系人信息
         SubmitApplicationDTO.BuyerProfile bp = dto.getRole().contains("buyer")       // 采购方画像（仅买方角色有）
@@ -342,12 +331,10 @@ public class ApplicationServiceImpl implements ApplicationService {
                     });
         }
 
-        // 5. 组装申请实体
+        // 4. 组装申请实体
         //    驳回重提交：复用已有记录（保留原 id），只更新字段
-        //    新申请：用 Builder 创建新对象，设置 passport_uuid
-        Application app = isResubmit ? existing : Application.builder()
-                .passportUuid(dto.getPassportUuid())
-                .build();
+        //    新申请：用 Builder 创建新对象
+        Application app = isResubmit ? existing : Application.builder().build();
         // 5a. 通用字段
         app.setApplicantRole(String.join(",", dto.getRole()));  // "buyer,supplier" 逗号分隔
         app.setStatus(ApplicationStatus.PENDING_REVIEW.getCode());  // 状态置为待审核
@@ -665,8 +652,6 @@ public class ApplicationServiceImpl implements ApplicationService {
      * <p>
      * 角色为 ROLE_DUE_DILIGENCE（5），仅可访问尽调页面。
      * 尽调通过后由管理员在后台升级为 TENANT_ADMIN（企业管理员）。
-     * <p>
-     * 用户信息优先级：AI护照实名信息 > 申请时填的联系人信息
      *
      * @param app      入驻申请实体
      * @param tenantId 新创建的租户ID
@@ -675,28 +660,19 @@ public class ApplicationServiceImpl implements ApplicationService {
      * @return 新创建的用户ID
      */
     private Long createTenantAdmin(Application app, Long tenantId, String username, String password) {
-        // 1. 获取护照用户信息（用于填充 passport 相关字段 + 兜底姓名/邮箱/手机）
-        PassportUserInfo passportUser = passportClient.verifyUser(app.getPassportUuid());
-
-        // 2. 构建用户实体：护照实名信息优先，兜底用申请时填的
+        // 1. 构建用户实体：姓名/邮箱/手机取申请时填写的信息
         User admin = User.builder()
                 .tenantId(tenantId)
                 .username(username)
                 .passwordHash(passwordEncoder.encode(password))  // 密码 BCrypt 加密
-                // 姓名/邮箱/手机：护照实名信息优先 → 申请信息兜底
-                .realName(passportUser.getRealName() != null ? passportUser.getRealName() : app.getContactName())
-                .email(passportUser.getEmail() != null ? passportUser.getEmail() : app.getContactEmail())
-                .phone(passportUser.getPhone() != null ? passportUser.getPhone() : app.getContactPhone())
-                // 护照字段：用于后续同步 AI 护照信息
-                .passportUuid(passportUser.getUuid())
-                .passportName(passportUser.getRealName())
-                .passportEmail(passportUser.getEmail())
-                .passportPhone(passportUser.getPhone())
+                .realName(app.getContactName())
+                .email(app.getContactEmail())
+                .phone(app.getContactPhone())
                 .status(TenantStatus.ACTIVE.getCode())  // 新用户默认启用
                 .build();
         userMapper.insert(admin); // INSERT 后自动回填 id
 
-        // 3. 分配预审用户角色（ROLE_DUE_DILIGENCE=5），前端路由守卫根据此角色限制只能访问尽调页面
+        // 2. 分配预审用户角色（ROLE_DUE_DILIGENCE=5），前端路由守卫根据此角色限制只能访问尽调页面
         userMapper.insertUserRoles(admin.getId(), List.of(ROLE_DUE_DILIGENCE));
         log.info("预审用户账号已创建, tenantId={}, username={}, userId={}, role=DUE_DILIGENCE",
                 tenantId, username, admin.getId());

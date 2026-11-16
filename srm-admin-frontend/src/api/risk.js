@@ -1,5 +1,5 @@
 /**
- * SRM Admin - 可信交付（交付风险/补救） API
+ * SCM Admin - 可信交付（交付风险/补救） API
  * 后端路径: /api/admin/delivery-risk
  */
 import request from './request'

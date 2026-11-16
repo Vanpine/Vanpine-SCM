@@ -1,5 +1,5 @@
 /**
- * SRM Admin - 认证模块 API
+ * SCM Admin - 认证模块 API
  */
 import request from './request'
 

@@ -71,19 +71,6 @@
         WHERE id = #{id} AND is_deleted = 0
     </select>
 
-    <!-- 按护照UUID查 -->
-    <select id="selectByPassportUuid" resultMap="BaseResultMap">
-        SELECT id, passport_uuid, applicant_role, company_name, country, reg_number,
-               established_year, contact_name, contact_title, contact_email, contact_phone,
-               buy_category, buy_volume, buy_volume_amount, buy_volume_currency,
-               fiscal_period_start, fiscal_period_end, buy_market,
-               sup_category, sup_capacity, sup_certs, sup_export,
-               status, review_comment, reviewed_by, reviewed_at, tenant_id,
-               create_time, update_time
-        FROM application
-        WHERE passport_uuid = #{passportUuid} AND is_deleted = 0
-    </select>
-
     <!-- 驳回后重新提交：更新已有记录 -->
     <update id="update">
         UPDATE application SET

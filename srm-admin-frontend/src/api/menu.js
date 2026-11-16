@@ -1,5 +1,5 @@
 /**
- * SRM Admin - 菜单管理 API
+ * SCM Admin - 菜单管理 API
  * 后端路径: /api/admin/menu-manage
  */
 import request from './request'

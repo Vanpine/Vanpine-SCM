@@ -1,5 +1,5 @@
 /**
- * SRM Admin - 操作日志 API
+ * SCM Admin - 操作日志 API
  */
 import request from './request'
 

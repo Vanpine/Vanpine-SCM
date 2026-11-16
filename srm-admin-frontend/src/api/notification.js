@@ -1,5 +1,5 @@
 /**
- * SRM Admin - 站内消息通知 API
+ * SCM Admin - 站内消息通知 API
  * 后端路径: /api/admin/notification
  */
 import request from './request'

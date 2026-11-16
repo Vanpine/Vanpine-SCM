@@ -1,5 +1,5 @@
 /**
- * SRM Admin - 工作台统计数据 API
+ * SCM Admin - 工作台统计数据 API
  * 后端路径: /api/admin/dashboard
  */
 import request from './request'

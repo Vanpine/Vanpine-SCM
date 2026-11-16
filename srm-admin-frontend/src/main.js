@@ -1,5 +1,5 @@
 /**
- * SRM Admin - 应用入口
+ * SCM Admin - 应用入口
  */
 import { createApp } from 'vue'
 import { createPinia } from 'pinia'

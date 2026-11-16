@@ -1,5 +1,5 @@
 /**
- * SRM Admin - 智能撮合 API
+ * SCM Admin - 智能撮合 API
  * 后端路径: /api/admin/match
  */
 import request from './request'

@@ -1,5 +1,5 @@
 /**
- * SRM Admin - 权限与菜单状态管理
+ * SCM Admin - 权限与菜单状态管理
  * 管理用户菜单列表、角色列表、权限列表
  */
 import { defineStore } from 'pinia'

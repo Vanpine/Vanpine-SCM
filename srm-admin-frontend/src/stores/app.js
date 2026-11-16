@@ -1,5 +1,5 @@
 /**
- * SRM Admin - 应用状态管理
+ * SCM Admin - 应用状态管理
  * 管理侧边栏折叠、语言等全局 UI 状态
  */
 import { defineStore } from 'pinia'

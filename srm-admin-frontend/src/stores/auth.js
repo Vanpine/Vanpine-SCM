@@ -1,5 +1,5 @@
 /**
- * SRM Admin - 认证状态管理
+ * SCM Admin - 认证状态管理
  * 管理登录/登出、Token 存储、用户基础信息
  */
 import { defineStore } from 'pinia'

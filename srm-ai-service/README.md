@@ -1,6 +1,6 @@
-# SRM AI Service
+# SCM AI Service
 
-SRM AI Service 是 VANPINE SRM 全球供应商管理平台的 Python AI 服务，负责供应商画像向量化、采购需求智能匹配、报价分析、授标理由生成和询盘内容辅助等 AI 能力。Java 后端通过内网 HTTP 接口调用本服务，本服务再组合 Embedding、Milvus 向量检索与 DeepSeek 大模型完成语义计算和结果解释。
+SCM AI Service 是 VANPINE SCM 全球供应链 AI 赋能平台的 Python AI 服务，负责供应商画像向量化、采购需求智能匹配、报价分析、授标理由生成和询盘内容辅助等 AI 能力。Java 后端通过内网 HTTP 接口调用本服务，本服务再组合 Embedding、Milvus 向量检索与 DeepSeek 大模型完成语义计算和结果解释。
 
 ## 核心能力
 
@@ -17,7 +17,7 @@ SRM AI Service 是 VANPINE SRM 全球供应商管理平台的 Python AI 服务�
 Java 后端服务
     │ HTTP JSON
     ▼
-FastAPI 服务（SRM AI Service）
+FastAPI 服务（SCM AI Service）
     ├── Embedding API：供应商画像 / 采购需求向量化
     ├── Milvus：向量持久化与语义检索
     ├── 规则引擎：多维度供应商评分与排序
@@ -210,7 +210,7 @@ sudo chown root:root /etc/srm-ai-service.env
 
 ```ini
 [Unit]
-Description=SRM AI Service
+Description=SCM AI Service
 After=network-online.target
 Wants=network-online.target
 

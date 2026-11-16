@@ -21,11 +21,6 @@ public interface ApplicationMapper extends BaseMapper<Application> {
     Application selectById(@Param("id") Long id);
 
     /**
-     * 按护照UUID查（防重复提交，预留）
-     */
-    Application selectByPassportUuid(@Param("passportUuid") String passportUuid);
-
-    /**
      * 新增入驻申请
      */
     int insert(Application application);

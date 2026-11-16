@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Jenkins 部署脚本:在 Jenkins 容器内执行,通过 SSH 部署到宿主机。
-# 由 Jenkins "Vanpine SRM" job 在构建后调用。
+# 由 Jenkins "Vanpine SCM" job 在构建后调用。
 set -euo pipefail
 
 HOST="${DEPLOY_HOST:-172.17.0.1}"

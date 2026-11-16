@@ -1,5 +1,5 @@
 /**
- * SRM Admin - Axios 请求实例
+ * SCM Admin - Axios 请求实例
  * 封装：Token 注入、Token 过期自动刷新、统一错误处理
  * 注意：不设全局 Loading，各页面用 v-loading 自行管理加载状态
  */

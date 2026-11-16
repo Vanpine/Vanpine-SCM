@@ -1,5 +1,5 @@
 /**
- * SRM Admin - 采购管理 API
+ * SCM Admin - 采购管理 API
  * 后端路径: /api/admin/procurement
  */
 import request from './request'

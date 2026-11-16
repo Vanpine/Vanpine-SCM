@@ -1,5 +1,5 @@
 /**
- * SRM Admin - Token 与用户信息存储工具
+ * SCM Admin - Token 与用户信息存储工具
  * 使用 localStorage 持久化认证信息
  */
 import { TOKEN_KEY, REFRESH_TOKEN_KEY, USER_INFO_KEY } from '@/constants'

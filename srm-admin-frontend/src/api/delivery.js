@@ -1,5 +1,5 @@
 /**
- * SRM Admin - 交付管理 API
+ * SCM Admin - 交付管理 API
  * 后端路径: /api/admin/delivery
  */
 import request from './request'

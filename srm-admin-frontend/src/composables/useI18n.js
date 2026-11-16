@@ -57,7 +57,7 @@ const messages = {
     dualRole: 'Dual Role',
     rememberPwd: 'Remember Me',
     forgotPwd: 'Forgot Password?',
-    brandTitle: 'Vanpine SRM AI Empowerment Platform',
+    brandTitle: 'Vanpine SCM AI Empowerment Platform',
     brandSubtitle: 'No Decoupling, No Disruption — Trust in Every Link',
     forgotTitle: 'Forgot Password',
     forgotSubtitle: 'Enter your tenant code and email',
