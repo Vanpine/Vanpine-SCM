@@ -163,12 +163,12 @@ function getMenuTitle(path, fallbackName) {
 const menuList = computed(() => {
   const pt = authStore.profileType  // buyer | supplier | both | null（未加载时不过滤）
 
-  function transform(menus, parentPath) {
+  function transform(menus) {
     if (!menus || menus.length === 0) return []
     return menus
       .filter((m) => m.isVisible !== 0)
       .map((m) => {
-        let children = m.children ? transform(m.children, m.menuPath) : []
+        let children = m.children ? transform(m.children) : []
         // 需求广场子菜单按身份过滤
         if (m.menuPath === '/matching/square' && pt) {
           children = children.filter((c) => {

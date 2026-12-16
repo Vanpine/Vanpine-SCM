@@ -435,7 +435,7 @@ async function fetchList() {
     const { data } = await getApplicationList(params)
     const rows = (data.records || [])
     // 合并尽调字段到顶层（向后兼容拆分后的表结构）
-    rows.forEach(row => { if (row.dueDiligence) { const { id, applicationId, ...dd } = row.dueDiligence; Object.assign(row, dd) } })
+    rows.forEach(row => { if (row.dueDiligence) { const { ...dd } = row.dueDiligence; Object.assign(row, dd) } })
     tableData.value = rows  // 服务端已分页排序，不做客户端重排
     total.value = data.total || 0
   } finally {

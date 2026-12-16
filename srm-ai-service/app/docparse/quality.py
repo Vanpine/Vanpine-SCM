@@ -7,8 +7,6 @@
 """
 from app.docparse.types import DocumentParseError, DocMeta, ParseErrorCode
 
-# 单页文本层字符数低于此值且页面含图片 → 判为扫描页（与主流实践一致：50 字符/页）
-SCANNED_PAGE_CHAR_THRESHOLD = 50
 # 扫描页占比达到此值 → 整份文档判为扫描件
 SCANNED_PAGE_RATIO = 0.8
 # 每页有效字符低于此值 → 文本密度告警（可能是稀疏版式/大量图片）

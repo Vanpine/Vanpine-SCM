@@ -1,12 +1,9 @@
 """
 RAG 知识库服务模块
-负责文档切分（chunk_document）、混合检索（retrieve）、文档解析索引（parse_and_index）
+负责混合检索（retrieve）、文档解析索引（parse_and_index）
 复用 embedding.py 的在线 Embedding 与 milvus_store.py 的 ai_doc_chunks_v2 集合
 （dense 语义召回 + Milvus 原生 BM25 关键词召回，RRF 融合）
 """
-import re  # 正则：按段落/句子切分
-import io  # 内存字节流
-import json  # JSON 序列化
 import os  # 环境变量（父块预算可配）
 import logging  # 日志模块
 import uuid  # 生成确定性分块 ID（Milvus 主键需 int64，raw id 经 store 映射）
@@ -29,26 +26,6 @@ PARENT_MAX_TOKENS = int(os.environ.get("PARENT_MAX_TOKENS", "1600"))
 
 # 共享 HTTP 客户端：下载 OSS 文档时复用连接（大文件下载，超时单独传 60s）
 _client = httpx.Client(limits=httpx.Limits(max_connections=8, max_keepalive_connections=4))
-
-
-def chunk_document(text: str) -> list[str]:
-    """将文档全文切分为若干文本块（兼容包装，返回纯文本列表）。
-
-    实际走结构化切分（见 chunker.py）：结构边界为主、递归字符兜底。
-    保留此函数签名，供历史调用方与测试使用。
-
-    Args:
-        text: 文档全文（已从 txt/md/pdf 抽取的纯文本）
-
-    Returns:
-        文本块列表
-    """
-    if not text or not text.strip():
-        return []
-    chunks = build_chunks(extract_blocks(text))
-    texts = [c["content"] for c in chunks]
-    logger.info("文档切分完成: %d 块", len(texts))
-    return texts
 
 
 def retrieve(query: str, tenant_id: int, top_k: int = RETRIEVE_TOP_K,

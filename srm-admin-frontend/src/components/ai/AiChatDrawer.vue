@@ -936,7 +936,7 @@ async function handleSend(overrideContent, overrideImages) {
         job.toolStatus = TOOL_LABEL[event?.tool] || '正在查询业务数据…'
         if (isViewing(job.id)) scrollBottom()
       },
-      onToolResult: (event) => {
+      onToolResult: () => {
         if (job.finalized) return
         // 查询完成：停转圈，回到"正在思考"，直到正文首字到达（onChunk）再退场
         job.toolRunning = false

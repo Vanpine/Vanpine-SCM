@@ -2,10 +2,12 @@ package cn.greensmartplanet.gsc.platform.support;
 
 import cn.greensmartplanet.gsc.platform.entity.SanctionEntry;
 import cn.greensmartplanet.gsc.platform.mapper.SanctionEntryMapper;
-import jakarta.annotation.PostConstruct;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
+import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.context.event.EventListener;
+import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
@@ -22,7 +24,7 @@ import java.util.Map;
  * <p>
  * 构建时机：
  * <ol>
- *   <li>服务启动（{@link #init()}）——失败仅告警不阻断启动，等同步后重建</li>
+ *   <li>应用就绪后异步执行（{@link #initOnApplicationReady()}）——全量加载不阻塞启动线程，失败仅告警，等同步后重建</li>
  *   <li>每次同步完成（{@link #rebuild()}）——名单更新后刷新索引</li>
  * </ol>
  * <p>
@@ -42,12 +44,13 @@ public class SanctionNameIndex {
     /** 规范化名 → 名单条目（不可变快照，重建时整体替换） */
     private volatile Map<String, SanctionEntry> index = Map.of();
 
-    @PostConstruct
-    public void init() {
+    @Async
+    @EventListener(ApplicationReadyEvent.class)
+    public void initOnApplicationReady() {
         try {
             rebuild();
         } catch (Exception e) {
-            log.warn("制裁名单索引启动构建失败（可能表未建或数据未同步）: {}", e.getMessage());
+            log.warn("制裁名单索引应用就绪后异步构建失败（可能表未建或数据未同步）: {}", e.getMessage());
         }
     }
 

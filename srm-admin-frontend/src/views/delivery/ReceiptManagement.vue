@@ -137,7 +137,7 @@ import { listDeliveries, receiveDelivery } from '@/api/delivery'
 import { uploadFile } from '@/api/upload'
 import { DELIVERY_STATUS_MAP, DELIVERY_STATUS_TAG, RECEIPT_STATUS_OPTIONS } from '@/constants/delivery'
 import { PAGE_SIZE_OPTIONS } from '@/constants'
-import { composeFileValue } from '@/utils/file'
+import { getFileName } from '@/utils/file'
 import IdColumn from '@/components/IdColumn.vue'
 import DeliveryDetailDialog from './DeliveryDetailDialog.vue'
 

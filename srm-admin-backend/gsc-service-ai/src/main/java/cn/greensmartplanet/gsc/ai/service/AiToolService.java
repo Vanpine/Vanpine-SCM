@@ -3,7 +3,6 @@ package cn.greensmartplanet.gsc.ai.service;
 import cn.greensmartplanet.gsc.ai.dto.AiToolCallRequest;
 import cn.greensmartplanet.gsc.ai.dto.AiToolCallResponse;
 import cn.greensmartplanet.gsc.ai.dto.AiToolConfirmResult;
-import cn.greensmartplanet.gsc.ai.dto.AiToolProposal;
 
 /**
  * AI 工具执行服务接口 — 校验工具名并分发到对应工具

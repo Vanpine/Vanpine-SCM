@@ -235,8 +235,3 @@ def _template_reason_lines(requirement: dict, candidate: dict, score: dict = Non
         total = score.get("score", 0)
         parts.append(f"综合匹配度 {total:.0f} 分，建议作为候选联系")
     return parts[:_MAX_REASON_LINES]
-
-
-def _template_reason(requirement: dict, candidate: dict, score: dict = None) -> str:
-    """兼容旧调用：模板理由拼成一段。"""
-    return "；".join(_template_reason_lines(requirement, candidate, score))

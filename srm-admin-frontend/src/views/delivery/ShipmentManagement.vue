@@ -236,7 +236,7 @@ import { listShipmentPlan, shipBatch, shipDelivery, correctTracking, confirmRetu
 import { uploadFile } from '@/api/upload'
 import { DELIVERY_STATUS_MAP, DELIVERY_STATUS_TAG, SHIPMENT_PLAN_STATUS_OPTIONS } from '@/constants/delivery'
 import { PAGE_SIZE_OPTIONS } from '@/constants'
-import { composeFileValue, getFileName } from '@/utils/file'
+import { getFileName } from '@/utils/file'
 import { formatDate } from '@/utils/datetime'
 import DeliveryDetailDialog from './DeliveryDetailDialog.vue'
 import LogisticsEventDialog from '@/components/LogisticsEventDialog.vue'

@@ -16,18 +16,11 @@ embedding / rerank / 工具选择的命中率。例如：
   - 只用当前会话最近几轮历史，不跨会话
   - 改写结果只用于内部（embedding/rerank/工具选择），不展示给用户
   - 先确定性规则；规则不足以消解时保留原问题（宁可不改，不改错）
-
-可选：若配置 QUERY_REWRITE_LLM=true，则在规则无法消解时调一次 LLM
-（temperature 0.1）兜底；默认关闭，保持零额外延迟。
 """
 import logging
-import os
 import re
 
 logger = logging.getLogger("srm-ai.query_rewriter")
-
-# 是否启用 LLM 兜底改写（默认关闭：规则够用且零延迟）
-LLM_REWRITE_ENABLED = os.environ.get("QUERY_REWRITE_LLM", "false").lower() in ("1", "true", "yes")
 
 # 代词 / 指代词（出现即视为需要消解）
 _PRONOUNS = (
@@ -45,10 +38,6 @@ _PRONOUNS = (
 _SINGLE_PRONOUN_RE = re.compile(
     r"[该此其](?=供应商|合同|询盘|交付单|订单|单据|公司|状态|详情|信息|列表|单)"
 )
-
-# 序数指代（"第一条""第2个"）→ 用于解析出第 N 个，按序号定位实体
-_ORDINAL_HINTS = ("第一条", "第二条", "第三条", "第1条", "第2条", "第3条", "第一个", "第二个",
-                  "第三个", "第1个", "第2个", "第3个", "最后一条", "最后那个")
 
 # 从「第X条/第X个」抽出序号：支持阿拉伯数字与中文数字
 _ORDINAL_NUM_RE = re.compile(r"第\s*([一二三四五六七八九十\d]+)\s*[条个]")

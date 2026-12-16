@@ -2,8 +2,6 @@ package cn.greensmartplanet.gsc.common.enums;
 
 import lombok.Getter;
 
-import java.util.List;
-
 /**
  * 采购需求状态枚举
  * <p>
@@ -23,9 +21,6 @@ public enum RequirementStatus {
 
     private final String code;
     private final String desc;
-
-    /** 可重新发布的状态 */
-    public static final List<String> REPUBLISHABLE_CODES = List.of(CLOSED.code, EXPIRED.code);
 
     RequirementStatus(String code, String desc) {
         this.code = code;

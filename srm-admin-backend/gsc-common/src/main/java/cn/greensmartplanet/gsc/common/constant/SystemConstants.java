@@ -33,14 +33,6 @@ public final class SystemConstants {
      */
     public static final String ROLE_FIRM = "FIRM";
     /**
-     * JWT Token 内部存放租户ID时用的 key 名字
-     */
-    public static final String JWT_CLAIM_TENANT_ID = "tenant_id";
-    /**
-     * JWT Token 内部存放租户编码时用的 key 名字
-     */
-    public static final String JWT_CLAIM_TENANT_CODE = "tenant_code";
-    /**
      * HTTP 请求头里放租户ID的 header 名称
      */
     public static final String HEADER_TENANT_ID = "X-Tenant-Id";

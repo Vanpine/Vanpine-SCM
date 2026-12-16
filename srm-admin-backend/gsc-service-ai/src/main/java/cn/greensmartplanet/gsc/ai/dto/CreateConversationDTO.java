@@ -1,6 +1,5 @@
 package cn.greensmartplanet.gsc.ai.dto;
 
-import jakarta.validation.constraints.NotBlank;
 import lombok.Data;
 
 /**

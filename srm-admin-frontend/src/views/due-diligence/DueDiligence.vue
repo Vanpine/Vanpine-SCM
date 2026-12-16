@@ -781,8 +781,8 @@ import { getApplicationDetail, getDdPackages, payApplication, getPayStatus, upda
 import { uploadFile } from '@/api/upload'
 import {
   DD_PACKAGES, DD_PAYMENT_CURRENCIES, defaultPaymentCurrency,
-  EMPLOYEE_COUNT_OPTIONS, ANNUAL_REVENUE_OPTIONS,
-  CURRENCY_OPTIONS, currencyAmountLabel, minorAmountLabel,
+  EMPLOYEE_COUNT_OPTIONS,
+  CURRENCY_OPTIONS, minorAmountLabel,
   packagePriceLabel, optionLabel,
   MANAGEMENT_CERT_OPTIONS, PRODUCT_CERT_OPTIONS,
   DELIVERY_TERMS_OPTIONS, LEAD_TIME_OPTIONS, PAYMENT_TERMS_OPTIONS,
@@ -880,17 +880,6 @@ const firmAddress = computed(() => {
 })
 
 // ---- 标签映射 ----
-const employeeCountLabel = computed(() => {
-  const opt = EMPLOYEE_COUNT_OPTIONS.find(o => o.value === appData.value?.employeeCount)
-  return opt?.label || appData.value?.employeeCount || '-'
-})
-const annualRevenueLabel = computed(() => {
-  const data = appData.value
-  const amountLabel = currencyAmountLabel(data?.annualRevenueAmount, data?.annualRevenueCurrency)
-  if (amountLabel) return amountLabel
-  const opt = ANNUAL_REVENUE_OPTIONS.find(o => o.value === data?.annualRevenue)
-  return opt?.label || data?.annualRevenue || '-'
-})
 
 function positiveAmountRule(rule, value, callback) {
   if (value === '' || value === null || value === undefined) {
@@ -1061,7 +1050,7 @@ async function fetchMyApplication(silent = false) {
     // dd.country 为 null 时不能覆盖申请表上的国家，否则默认币种会掉回 USD
     const appCountry = data?.country
     if (data?.dueDiligence) {
-      const { id, applicationId, ...dd } = data.dueDiligence
+      const { ...dd } = data.dueDiligence
       Object.assign(data, dd)
       if (!data.country) data.country = appCountry
     }
@@ -1263,7 +1252,7 @@ async function handleSubmitToPay() {
 }
 
 /** 拦截Tab切换：已支付时不允许进入套餐页；未支付时必须通过"提交"按钮进入 */
-function beforeTabLeave(activeName, oldActiveName) {
+function beforeTabLeave(activeName) {
   if (activeName === 'package') {
     // 已支付：无需再次支付，拦截并提示
     if (appData.value?.paymentStatus === 'paid') {

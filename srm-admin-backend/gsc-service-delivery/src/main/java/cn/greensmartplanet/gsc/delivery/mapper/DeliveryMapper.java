@@ -4,7 +4,6 @@ import cn.greensmartplanet.gsc.delivery.entity.Delivery;
 import cn.greensmartplanet.gsc.delivery.entity.DeliveryTrace;
 import cn.greensmartplanet.gsc.delivery.projection.ContractAllocationRow;
 import cn.greensmartplanet.gsc.delivery.projection.PerformanceStatRow;
-import cn.greensmartplanet.gsc.delivery.projection.ShipmentPlanRow;
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import org.apache.ibatis.annotations.Param;
 

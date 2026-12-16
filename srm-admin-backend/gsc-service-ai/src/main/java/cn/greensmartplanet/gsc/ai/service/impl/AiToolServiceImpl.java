@@ -887,17 +887,6 @@ public class AiToolServiceImpl implements AiToolService {
     }
 
     /**
-     * 读取可选 LocalDateTime 参数（缺失返回 null，非法抛 AI_TOOL_ARG_INVALID）。
-     */
-    private LocalDateTime optionalLocalDateTime(Map<String, Object> args, String key) {
-        Object value = args.get(key);
-        if (value == null) {
-            return null;
-        }
-        return parseLocalDateTime(value, key);
-    }
-
-    /**
      * 读取必填 LocalDateTime 参数（缺失抛 AI_TOOL_ARG_INVALID）。
      */
     private LocalDateTime requireLocalDateTime(Map<String, Object> args, String key) {

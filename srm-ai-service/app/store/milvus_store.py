@@ -344,22 +344,6 @@ def upsert_embedding(tenant_id: int, embedding: list[float], metadata: dict[str,
         raise RuntimeError(f"tenantId={tenant_id} 的向量写入失败") from e
 
 
-def delete_embedding(tenant_id: int) -> None:
-    """删除指定供应商的 Embedding。
-
-    Raises:
-        RuntimeError: Milvus 删除失败。
-    """
-    try:
-        _ensure_collection(COLLECTION_NAME)
-        client = _get_client()
-        client.delete(collection_name=COLLECTION_NAME, ids=[_id_to_int(tenant_id)])
-        logger.debug("向量删除成功: tenantId=%s", tenant_id)
-    except Exception as e:
-        logger.error("向量删除失败: tenantId=%s, error=%s", tenant_id, e, exc_info=True)
-        raise RuntimeError(f"tenantId={tenant_id} 的向量删除失败") from e
-
-
 def query_similar(query_embedding: list[float], top_k: int = 100) -> list[dict]:
     """按余弦相似度检索最相似的供应商。
 

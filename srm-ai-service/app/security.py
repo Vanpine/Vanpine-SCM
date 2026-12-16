@@ -6,7 +6,7 @@ SCM AI Service 鉴权模块
 import os  # 读取环境变量
 import logging  # 日志模块
 import secrets  # 恒定时间比较，防时序侧信道
-from fastapi import Request, HTTPException  # 请求对象与 HTTP 异常
+from fastapi import Request  # 请求对象
 from starlette.responses import JSONResponse  # 统一 401 响应体
 
 logger = logging.getLogger("srm-ai.security")  # 模块日志器

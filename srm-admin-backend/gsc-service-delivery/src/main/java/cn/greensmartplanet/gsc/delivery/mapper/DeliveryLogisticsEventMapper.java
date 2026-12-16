@@ -4,7 +4,6 @@ import cn.greensmartplanet.gsc.delivery.entity.DeliveryLogisticsEvent;
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import org.apache.ibatis.annotations.Param;
 
-import java.time.LocalDateTime;
 import java.util.List;
 
 /**

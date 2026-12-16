@@ -4,8 +4,6 @@ import cn.greensmartplanet.gsc.platform.entity.Application;
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import org.apache.ibatis.annotations.Param;
 
-import java.util.List;
-
 /**
  * 入驻申请 Mapper — 分页查询 + 状态更新
  * <p>

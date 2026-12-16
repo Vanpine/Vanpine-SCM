@@ -555,7 +555,7 @@ async function applyInitialData() {
         if (req.description) form.specText = req.description
         if (!data.title && req.title) form.title = req.title
       }
-    } catch (e) {
+    } catch {
       // 静默失败不影响表单打开
     }
   }
