@@ -1,0 +1,116 @@
+server:
+  port: 3086
+
+spring:
+  application:
+    name: gsc-service-risk
+  profiles:
+    active: dev
+  cloud:
+    nacos:
+      discovery:
+        server-addr: ${NACOS_ADDR}
+        username: ${NACOS_USERNAME}
+        password: ${NACOS_PASSWORD}
+        namespace: ${NACOS_NAMESPACE}
+      config:
+        server-addr: ${NACOS_ADDR}
+        username: ${NACOS_USERNAME}
+        password: ${NACOS_PASSWORD}
+        namespace: ${NACOS_NAMESPACE}
+        file-extension: yaml
+  # Nacos 配置导入（三层结构：共享 + 本服务专属）
+  # optional: 前缀 = Nacos 不可用时不阻塞启动，回退本地兜底
+  config:
+    import:
+      - optional:nacos:gsc-shared.yaml
+      - optional:nacos:gsc-risk.yaml
+  # 六个采集器 + 日报各自独立调度：单线程调度池会让「GDELT 限频等待 / 70MB 名单下载」卡住其它源，
+  # 这里按任务数放大调度线程池（CLAUDE.md §7.2：单源失败必须互不影响）
+  task:
+    scheduling:
+      pool:
+        size: 8
+      thread-name-prefix: risk-intel-
+
+mybatis-plus:
+  mapper-locations: classpath*:/mapper/**/*.xml
+  configuration:
+    map-underscore-to-camel-case: true
+  global-config:
+    db-config:
+      logic-delete-field: is_deleted
+      logic-delete-value: 1
+      logic-not-delete-value: 0
+    # 雪花主键 workerId 兜底（Nacos 可用时以 gsc-risk.yaml 为准；多实例用 GSC_WORKER_ID 环境变量覆盖）
+    sequence:
+      worker-id: ${GSC_WORKER_ID:6}
+
+# ==================== 地缘风险采集 ====================
+# 全部为免费、无需 key 的公开数据源；单源独立限频、独立失败降级。
+gsc:
+  risk-intel:
+    http:
+      connect-timeout-millis: 10000
+      read-timeout-millis: 60000
+      bulk-read-timeout-millis: 300000
+      max-attempts: 3
+      backoff-base-millis: 5000
+      backoff-max-millis: 60000
+    dedup:
+      # 24 小时内相似事件合并；64 位 SimHash 距 5 ≈ 相似度 0.92
+      window-hours: 24
+      simhash-hamming-distance: 5
+      candidate-limit: 5000
+    digest:
+      window-limit: 20000
+      top-events: 20
+    sources:
+      # 全球新闻事件（限流最严：1 请求 / 5 秒，429 走指数退避）
+      gdelt:
+        enabled: true
+        url: https://api.gdeltproject.org/api/v2/doc/doc
+        min-interval-millis: 5000
+        max-records: 100
+        timespan: 1d
+        query: sanctions OR tariff OR "export control" OR "trade restrictions" OR "supply chain" OR "port congestion" OR "shipping disruption"
+      # 台风/洪水/地震/火山（GDACS 全球灾害预警 RSS）
+      gdacs:
+        enabled: true
+        url: https://www.gdacs.org/xml/rss.xml
+        min-interval-millis: 5000
+      # 美国出口管制/关税/商务部与财政部公告
+      federal-register:
+        enabled: true
+        url: https://www.federalregister.gov/api/v1/documents.json
+        min-interval-millis: 10000
+        per-page: 100
+        lookback-hours: 48
+        agencies:
+          - commerce-department
+          - treasury-department
+          - trade-representative-office-of-united-states
+        types:
+          - RULE
+          - NOTICE
+          - PRESDOCU
+      # 美国 OFAC SDN 全量名单（约 6MB CSV，增量靠 external_id 幂等）
+      ofac:
+        enabled: true
+        url: https://sanctionslistservice.ofac.treas.gov/api/PublicationPreview/exports/SDN.CSV
+        min-interval-millis: 10000
+        max-records-per-run: 0
+      # OpenSanctions 全球制裁名单（先读 index.json 判版本，版本未变不下载全量 CSV）
+      opensanctions:
+        enabled: true
+        index-url: https://data.opensanctions.org/datasets/latest/sanctions/index.json
+        target-resource: targets.simple.csv
+        min-interval-millis: 10000
+        change-lookback-days: 3
+        max-records-per-run: 0
+      # 联合国安理会 consolidated 制裁名单（约 2MB XML）
+      un:
+        enabled: true
+        url: https://scsanctions.un.org/resources/xml/en/consolidated.xml
+        min-interval-millis: 10000
+        max-records-per-run: 0

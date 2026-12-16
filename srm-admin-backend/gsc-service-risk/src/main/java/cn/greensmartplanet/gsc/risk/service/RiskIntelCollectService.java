@@ -1,0 +1,145 @@
+package cn.greensmartplanet.gsc.risk.service;
+
+import cn.greensmartplanet.gsc.risk.collector.CollectorBatch;
+import cn.greensmartplanet.gsc.risk.collector.RiskEventCollector;
+import cn.greensmartplanet.gsc.risk.entity.RiskIntelSource;
+import cn.greensmartplanet.gsc.risk.ingest.IngestSummary;
+import cn.greensmartplanet.gsc.risk.ingest.RiskIntelIngestService;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.stereotype.Service;
+
+import java.time.Duration;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * 单源采集编排：分布式锁 → 采集 → 入库 → 回写状态
+ * <p>
+ * 隔离性（规格 §14「采集失败必须独立降级，不阻塞主链路」）：
+ * <ul>
+ *   <li>每个源一个 @Scheduled 任务、一个 Redis 锁、一个 HTTP 客户端；</li>
+ *   <li>异常在这里被捕获并写入 risk_intel_source.last_error，不向调度线程抛出；</li>
+ *   <li>Redis 不可用时保守跳过本轮（下一轮补齐），与仓库既有调度器口径一致。</li>
+ * </ul>
+ *
+ * @author gsc
+ */
+@Slf4j
+@Service
+public class RiskIntelCollectService {
+
+    /** 采集锁 key 前缀：risk:intel:collect:{sourceCode}:lock */
+    private static final String LOCK_KEY_PREFIX = "risk:intel:collect:";
+    private static final String LOCK_KEY_SUFFIX = ":lock";
+
+    private final Map<String, RiskEventCollector> collectors;
+    private final RiskIntelSourceService sourceService;
+    private final RiskIntelIngestService ingestService;
+    private final StringRedisTemplate stringRedisTemplate;
+
+    public RiskIntelCollectService(List<RiskEventCollector> collectors,
+                                   RiskIntelSourceService sourceService,
+                                   RiskIntelIngestService ingestService,
+                                   StringRedisTemplate stringRedisTemplate) {
+        this.sourceService = sourceService;
+        this.ingestService = ingestService;
+        this.stringRedisTemplate = stringRedisTemplate;
+        // sourceCode -> 采集器（重复编码属于装配错误，启动期直接暴露）
+        Map<String, RiskEventCollector> map = new HashMap<>(collectors.size());
+        for (RiskEventCollector collector : collectors) {
+            RiskEventCollector previous = map.put(collector.sourceCode(), collector);
+            if (previous != null) {
+                throw new IllegalStateException("采集器源编码重复：" + collector.sourceCode());
+            }
+        }
+        this.collectors = Map.copyOf(map);
+    }
+
+    /**
+     * 采集一个源（含锁、降级、状态回写）。
+     *
+     * @param sourceCode      源编码
+     * @param lockTtlSeconds  锁 TTL，必须小于调度周期且大于单轮最长耗时
+     */
+    public void collect(String sourceCode, long lockTtlSeconds) {
+        String lockKey = LOCK_KEY_PREFIX + sourceCode + LOCK_KEY_SUFFIX;
+
+        // 1. 多实例互斥：同一源每轮只有一个实例真正打第三方源
+        if (!tryLock(lockKey, lockTtlSeconds)) {
+            return;
+        }
+
+        RiskIntelSource source = null;
+        long startedAt = System.currentTimeMillis();
+        try {
+            // 2. 取源配置（未初始化/已禁用则跳过）
+            source = sourceService.findEnabled(sourceCode);
+            if (source == null) {
+                return;
+            }
+            RiskEventCollector collector = collectors.get(sourceCode);
+            if (collector == null) {
+                log.error("[风险采集][{}] 未找到对应采集器，检查 Spring 装配", sourceCode);
+                return;
+            }
+
+            // 3. 采集：游标由上一轮失败/成功回写，快照式源传 null 即可
+            CollectorBatch batch = collector.collect(source.getLastCursor());
+
+            // 4. 入库（幂等 + SimHash 合并）
+            IngestSummary summary = ingestService.ingest(source, batch.events());
+
+            // 5. 回写成功状态与游标。
+            //    ⚠️ 被单轮上限截断时不能推进游标：否则下一轮会跳过剩余增量（OpenSanctions 按版本
+            //    跳过下载、Federal Register 按日期下界查询，都会永久漏数据）。保留旧游标等下一轮补齐。
+            String nextCursor = batch.truncated() ? source.getLastCursor() : batch.cursor();
+            sourceService.markSuccess(source, nextCursor);
+
+            log.info("[风险采集][{}] 完成：{}，游标={}，truncated={}，耗时={}ms",
+                    sourceCode, summary.describe(), nextCursor, batch.truncated(),
+                    System.currentTimeMillis() - startedAt);
+        } catch (Exception e) {
+            // 6. 失败隔离：只影响本源的 last_error，其它源照常按各自周期运行
+            log.error("[风险采集][{}] 失败（不影响其它源）：{}", sourceCode, e.getMessage(), e);
+            if (source != null) {
+                try {
+                    sourceService.markFailure(source, e.getMessage());
+                } catch (Exception stateError) {
+                    log.warn("[风险采集][{}] 失败状态回写异常：{}", sourceCode, stateError.getMessage());
+                }
+            }
+        } finally {
+            releaseLock(lockKey);
+        }
+    }
+
+    /**
+     * 抢采集锁（Redis setIfAbsent + TTL）。
+     * <p>Redis 不可用时保守跳过：宁可本轮不采（下轮会补），也不要多实例同时打同一个源。
+     */
+    private boolean tryLock(String lockKey, long ttlSeconds) {
+        try {
+            Boolean locked = stringRedisTemplate.opsForValue()
+                    .setIfAbsent(lockKey, "1", Duration.ofSeconds(ttlSeconds));
+            if (Boolean.TRUE.equals(locked)) {
+                return true;
+            }
+            log.info("[风险采集] {} 已有实例在采集，本轮跳过", lockKey);
+            return false;
+        } catch (Exception e) {
+            log.warn("[风险采集] {} 抢锁失败，本轮跳过：{}", lockKey, e.getMessage());
+            return false;
+        }
+    }
+
+    /** 释放采集锁；失败只记日志，TTL 到点自动过期 */
+    private void releaseLock(String lockKey) {
+        try {
+            stringRedisTemplate.delete(lockKey);
+        } catch (Exception e) {
+            log.warn("[风险采集] {} 释放锁失败（TTL 到期自动过期）：{}", lockKey, e.getMessage());
+        }
+    }
+}
