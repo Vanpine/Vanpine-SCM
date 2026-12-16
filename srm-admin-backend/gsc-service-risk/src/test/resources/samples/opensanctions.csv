@@ -1,0 +1,4 @@
+"id","schema","name","aliases","birth_date","countries","addresses","identifiers","sanctions","phones","emails","program_ids","dataset","first_seen","last_seen","last_change"
+"NK-223BSVnvKHYB96adihNXXZ","Vessel","Abrau","ABRAU","","","","IMO9422964","Transport of crude oil listed in Annex XXV - 2026-11-04","","","EU-MARE;EU-RUS","EU Sanctions Map","2026-07-30T08:48:01","2026-12-16T04:25:04","2026-12-15T09:16:08"
+"NK-223CQDBzp8MRkdJMDiqXn3","Organization","Myanmar Yatai International Holding Group Co., LTD.","Yatai New City","","mm","Hpa-An City","103919088","Executive Order 13818 (Global Magnitsky)","","","US-GLOMAG","US OFAC SDN List","2025-09-08T14:10:01","2026-12-16T06:53:05","2026-01-26T16:10:01"
+"NK-223OLDp8MRkdJMDiqXn9","Person","Old Entry","","","ru","","","Old sanctions","","","EU-RUS","EU Sanctions Map","2020-01-01T00:00:00","2021-01-01T00:00:00",""

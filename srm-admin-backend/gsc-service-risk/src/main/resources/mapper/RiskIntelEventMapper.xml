@@ -1,0 +1,88 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="cn.greensmartplanet.gsc.risk.mapper.RiskIntelEventMapper">
+
+    <!-- risk_intel_event 全字段（禁止 SELECT *） -->
+    <sql id="Base_Column_List">
+        id, tenant_id, source_id, external_id, dedup_hash, title, summary, url, evidence_quote,
+        published_at, fetched_at, event_type, severity, confidence,
+        countries, actors, hs_codes, routes, ports, status, merged_into_id,
+        create_time, update_time, is_deleted
+    </sql>
+
+    <resultMap id="BaseResultMap" type="cn.greensmartplanet.gsc.risk.entity.RiskIntelEvent">
+        <id column="id" property="id"/>
+        <result column="tenant_id" property="tenantId"/>
+        <result column="source_id" property="sourceId"/>
+        <result column="external_id" property="externalId"/>
+        <result column="dedup_hash" property="dedupHash"/>
+        <result column="title" property="title"/>
+        <result column="summary" property="summary"/>
+        <result column="url" property="url"/>
+        <result column="evidence_quote" property="evidenceQuote"/>
+        <result column="published_at" property="publishedAt"/>
+        <result column="fetched_at" property="fetchedAt"/>
+        <result column="event_type" property="eventType"/>
+        <result column="severity" property="severity"/>
+        <result column="confidence" property="confidence"/>
+        <result column="countries" property="countries"/>
+        <result column="actors" property="actors"/>
+        <result column="hs_codes" property="hsCodes"/>
+        <result column="routes" property="routes"/>
+        <result column="ports" property="ports"/>
+        <result column="status" property="status"/>
+        <result column="merged_into_id" property="mergedIntoId"/>
+        <result column="create_time" property="createTime"/>
+        <result column="update_time" property="updateTime"/>
+        <result column="is_deleted" property="isDeleted"/>
+    </resultMap>
+
+    <!--
+      批量幂等插入：
+      1. INSERT IGNORE 让唯一键 uk_source_external 挡掉重放/并发重复，不抛异常、不覆盖已有事件；
+      2. id 由调用方（IdWorker）生成后显式写入，与 @TableId(ASSIGN_ID) 策略一致（CLAUDE.md §5.5）；
+      3. create_time/update_time/is_deleted 走 DDL 默认值。
+    -->
+    <insert id="insertIgnoreBatch">
+        INSERT IGNORE INTO risk_intel_event (
+            id, tenant_id, source_id, external_id, dedup_hash, title, summary, url, evidence_quote,
+            published_at, fetched_at, event_type, severity, confidence,
+            countries, actors, hs_codes, routes, ports, status, merged_into_id
+        ) VALUES
+        <foreach collection="list" item="e" separator=",">
+            (
+                #{e.id}, #{e.tenantId}, #{e.sourceId}, #{e.externalId}, #{e.dedupHash}, #{e.title},
+                #{e.summary}, #{e.url}, #{e.evidenceQuote}, #{e.publishedAt}, #{e.fetchedAt},
+                #{e.eventType}, #{e.severity}, #{e.confidence},
+                #{e.countries}, #{e.actors}, #{e.hsCodes}, #{e.routes}, #{e.ports},
+                #{e.status}, #{e.mergedIntoId}
+            )
+        </foreach>
+    </insert>
+
+    <!-- 去重候选：窗口内的主事件（MERGED/DISCARDED 不参与再合并，避免链式归并） -->
+    <select id="selectRecentForDedup" resultMap="BaseResultMap">
+        SELECT id, tenant_id, source_id, dedup_hash, event_type, published_at, fetched_at, status
+        FROM risk_intel_event
+        WHERE fetched_at &gt;= #{since}
+          AND status IN ('RAW', 'NORMALIZED')
+          AND is_deleted = 0
+        ORDER BY id DESC
+        LIMIT #{limit}
+    </select>
+
+    <!-- 日报统计窗口：按发布时间归日，源未给发布时间时用采集时间兜底 -->
+    <select id="selectForDigest" resultMap="BaseResultMap">
+        SELECT id, tenant_id, source_id, title, url, event_type, severity, confidence,
+               countries, published_at, fetched_at, status
+        FROM risk_intel_event
+        WHERE COALESCE(published_at, fetched_at) &gt;= #{from}
+          AND COALESCE(published_at, fetched_at) &lt; #{to}
+          AND status IN ('RAW', 'NORMALIZED')
+          AND is_deleted = 0
+        ORDER BY severity DESC, COALESCE(published_at, fetched_at) DESC
+        LIMIT #{limit}
+    </select>
+
+</mapper>
