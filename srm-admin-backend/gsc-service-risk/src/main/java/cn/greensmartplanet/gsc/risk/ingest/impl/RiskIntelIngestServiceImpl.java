@@ -6,6 +6,7 @@ import cn.greensmartplanet.gsc.risk.entity.RiskIntelEvent;
 import cn.greensmartplanet.gsc.risk.entity.RiskIntelSource;
 import cn.greensmartplanet.gsc.risk.enums.RiskEventStatus;
 import cn.greensmartplanet.gsc.risk.enums.RiskEventType;
+import cn.greensmartplanet.gsc.risk.enums.RiskSourceType;
 import cn.greensmartplanet.gsc.risk.ingest.IngestSummary;
 import cn.greensmartplanet.gsc.risk.ingest.RiskIntelIngestService;
 import cn.greensmartplanet.gsc.risk.mapper.RiskIntelEventMapper;
@@ -83,10 +84,14 @@ public class RiskIntelIngestServiceImpl implements RiskIntelIngestService {
         }
 
         // 2. 取 24 小时窗口内的主事件建索引（一次查询，避免逐条查库）
+        //    制裁名单类源（source_type=SANCTION）不做相似合并：名单条目是「已核实的登记项」，
+        //    以 ent_num/DATAID 为主键，按名称相似合并会把两条不同的被制裁主体错误地并成一条。
+        boolean mergeSimilar = !RiskSourceType.SANCTION.name().equals(source.getSourceType());
         int windowHours = Math.max(properties.getDedup().getWindowHours(), 1);
         int candidateLimit = Math.max(properties.getDedup().getCandidateLimit(), 1);
-        List<RiskIntelEvent> recent = eventMapper.selectRecentForDedup(
-                fetchedAt.minusHours(windowHours), candidateLimit);
+        List<RiskIntelEvent> recent = mergeSimilar
+                ? eventMapper.selectRecentForDedup(fetchedAt.minusHours(windowHours), candidateLimit)
+                : List.of();
         SimilarHashIndex index = new SimilarHashIndex(properties.getDedup().getSimhashHammingDistance());
         for (RiskIntelEvent event : recent) {
             Long hash = SimHash.fromHex(event.getDedupHash());
@@ -99,7 +104,7 @@ public class RiskIntelIngestServiceImpl implements RiskIntelIngestService {
         int merged = 0;
         for (RiskIntelEvent draft : drafts) {
             long hash = parseHash(draft.getDedupHash());
-            if (hash == 0L) {
+            if (hash == 0L || !mergeSimilar) {
                 continue;
             }
             Long primary = index.findSimilar(hash);

@@ -25,12 +25,12 @@ spring:
     import:
       - optional:nacos:gsc-shared.yaml
       - optional:nacos:gsc-risk.yaml
-  # 六个采集器各自独立调度：单线程调度池会让「GDELT 限频等待 / 70MB 名单下载」卡住其它源，
-  # 这里按源数量放大调度线程池（CLAUDE.md §7.2：单源失败必须互不影响）
+  # 六个采集器 + 日报各自独立调度：单线程调度池会让「GDELT 限频等待 / 70MB 名单下载」卡住其它源，
+  # 这里按任务数放大调度线程池（CLAUDE.md §7.2：单源失败必须互不影响）
   task:
     scheduling:
       pool:
-        size: 6
+        size: 8
       thread-name-prefix: risk-intel-
 
 mybatis-plus:

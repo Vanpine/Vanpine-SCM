@@ -139,6 +139,25 @@ class RiskIntelIngestServiceImplTest {
     }
 
     @Test
+    @DisplayName("制裁名单类源：不做相似合并（名单条目是登记项，不能按名称相似并成一条）")
+    void ingest_sanctionSource_noSimilarMerge() {
+        when(eventMapper.insertIgnoreBatch(anyList())).thenAnswer(
+                invocation -> ((List<?>) invocation.getArgument(0)).size());
+        RiskIntelSource sanctionsSource = RiskIntelSource.builder()
+                .id(4L).sourceCode("ofac").sourceType("SANCTION").build();
+
+        IngestSummary summary = service.ingest(sanctionsSource, List.of(
+                event("https://example.com/vessel-a", "VESSEL ONE"),
+                event("https://example.com/vessel-b", "VESSEL ONE LTD")));
+
+        assertEquals(0, summary.merged(), "制裁名单不允许按名称相似合并");
+        assertEquals(2, summary.inserted());
+        verify(eventMapper, never()).selectRecentForDedup(any(), anyInt());
+        assertEquals("RAW", captured(1).get(0).getStatus());
+        assertEquals("RAW", captured(1).get(1).getStatus());
+    }
+
+    @Test
     @DisplayName("超过 500 条：分批写入（控制单条 SQL 体积）")
     void ingest_largeBatch_chunked() {
         when(eventMapper.selectRecentForDedup(any(), anyInt())).thenReturn(List.of());

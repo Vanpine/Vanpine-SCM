@@ -91,11 +91,14 @@ public class RiskIntelCollectService {
             // 4. 入库（幂等 + SimHash 合并）
             IngestSummary summary = ingestService.ingest(source, batch.events());
 
-            // 5. 回写成功状态与游标
-            sourceService.markSuccess(source, batch.cursor());
+            // 5. 回写成功状态与游标。
+            //    ⚠️ 被单轮上限截断时不能推进游标：否则下一轮会跳过剩余增量（OpenSanctions 按版本
+            //    跳过下载、Federal Register 按日期下界查询，都会永久漏数据）。保留旧游标等下一轮补齐。
+            String nextCursor = batch.truncated() ? source.getLastCursor() : batch.cursor();
+            sourceService.markSuccess(source, nextCursor);
 
             log.info("[风险采集][{}] 完成：{}，游标={}，truncated={}，耗时={}ms",
-                    sourceCode, summary.describe(), batch.cursor(), batch.truncated(),
+                    sourceCode, summary.describe(), nextCursor, batch.truncated(),
                     System.currentTimeMillis() - startedAt);
         } catch (Exception e) {
             // 6. 失败隔离：只影响本源的 last_error，其它源照常按各自周期运行

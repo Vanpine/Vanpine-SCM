@@ -111,6 +111,21 @@ class RiskIntelCollectServiceTest {
     }
 
     @Test
+    @DisplayName("单轮被上限截断：不推进游标，下一轮继续补剩余增量")
+    void collect_truncated_keepsPreviousCursor() throws Exception {
+        stubLock(true);
+        RiskIntelSource source = source("cursor-1");
+        when(sourceService.findEnabled("gdelt")).thenReturn(source);
+        when(collector.collect("cursor-1")).thenReturn(
+                new CollectorBatch(List.of(sampleEvent()), 0, "cursor-2", true));
+        when(ingestService.ingest(eq(source), anyList())).thenReturn(new IngestSummary(1, 0, 1, 0, 0));
+
+        collectService.collect("gdelt", 840L);
+
+        verify(sourceService).markSuccess(source, "cursor-1");
+    }
+
+    @Test
     @DisplayName("源未初始化/已禁用：跳过本轮")
     void collect_sourceDisabled_skips() {
         stubLock(true);
