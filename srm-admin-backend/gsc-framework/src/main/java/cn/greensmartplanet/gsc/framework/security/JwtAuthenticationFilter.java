@@ -7,8 +7,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.data.redis.RedisConnectionFailureException;
-import org.springframework.data.redis.RedisSystemException;
+import org.springframework.dao.DataAccessException;
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
@@ -95,10 +94,17 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                         new UsernamePasswordAuthenticationToken(userDetails, null, authorities);
                 SecurityContextHolder.getContext().setAuthentication(authentication);
             }
-        } catch (RedisConnectionFailureException | RedisSystemException e) {
-            // Redis 不可用 → 白名单校验做不了，绝不能放行（登出/踢人都依赖白名单，放行等于绕过）。
+        } catch (DataAccessException e) {
+            // 鉴权依赖（Redis 白名单 / 权限缓存回源 DB）不可用 → 不能放行：
+            // 登出、踢人都依赖白名单，放行等于绕过安全校验。
             // 返回 503 而不是 500：这是依赖不可用，不是代码缺陷，前端可提示稍后重试。
-            log.warn("Redis 不可用，拒绝本次鉴权: {}", e.getMessage());
+            //
+            // ⚠️ 必须捕获 DataAccessException 而不是只捕获 ConnectionFailure/SystemException：
+            // 笔记本睡眠/唤醒或网络抖动后，连接可能"半死"——命令既没报连接断开、也没返回，
+            // Lettuce 等到命令超时（spring.data.redis.timeout=3s）抛的是
+            // QueryTimeoutException（TransientDataAccessException 子类），不是连接异常。
+            // 只捕获连接异常会让这种情况逃出过滤器，变成 500 + 完整堆栈。
+            log.warn("鉴权依赖不可用，拒绝本次鉴权: {}", e.getMessage());
             response.setStatus(HttpServletResponse.SC_SERVICE_UNAVAILABLE);
             response.setContentType("application/json;charset=UTF-8");
             response.getWriter().write("{\"code\":503,\"message\":\"服务暂时不可用，请稍后重试\"}");
