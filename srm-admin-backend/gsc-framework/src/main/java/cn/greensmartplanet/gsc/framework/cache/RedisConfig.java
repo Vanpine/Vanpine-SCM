@@ -88,18 +88,21 @@ public class RedisConfig {
     /**
      * Lettuce 客户端加固 —— 应对「机器睡眠 / 空闲超时」导致的连接假死。
      * <p>
-     * 现象：笔记本睡眠或长时间空闲后，池里的 TCP 已被服务端/NAT 关闭，客户端仍持有它；
-     * 下一个请求拿到死连接发命令，等到 Connection reset 才失败，表现为一次 500
-     * （日志为 RedisSystemException → SocketException: Connection reset）。
+     * 现象（2026-12 实际日志）：笔记本睡眠/唤醒后，池里的 TCP 已被服务端/NAT 静默丢弃，
+     * 客户端仍持有它。下一个请求要么拿到 {@code Connection reset}，要么更常见——
+     * 连接既没断也没回，一直等到命令超时才失败（{@code QueryTimeoutException}）。
      * <p>
-     * 三项设置对应三个失败点：
-     * <ul>
-     *   <li>keepAlive：内核定期发探测包，空闲连接不会静默死掉</li>
-     *   <li>connectTimeout：重连不必等 Lettuce 默认的 10s</li>
-     *   <li>REJECT_COMMANDS：断线期间的命令立即失败，而不是排队等重连——
-     *       默认行为会把请求线程挂住，配合缺失的命令超时就是几十秒卡顿</li>
-     * </ul>
-     * 命令超时本身走 Nacos 的 {@code spring.data.redis.timeout}，不在此处设置。
+     * 该问题由三处配合修复，缺一不可：
+     * <ol>
+     *   <li><b>本方法</b>：keepAlive 让空闲连接不被静默回收；connectTimeout 缩短重连等待；
+     *       REJECT_COMMANDS 让断线期间的命令立即失败而不是排队；pingBeforeActivateConnection
+     *       让重连后的新连接先 PING 确认可用再放业务命令；</li>
+     *   <li><b>pom 补 commons-pool2</b>：否则 {@code spring.data.redis.lettuce.pool.*} 全部被忽略，
+     *       所有线程共用一条连接，假死后没有池可以淘汰/补充；</li>
+     *   <li><b>JwtAuthenticationFilter</b>：改为捕获 {@code DataAccessException}，
+     *       命令超时返回 503 而不是 500。</li>
+     * </ol>
+     * 命令超时本身走 Nacos 的 {@code spring.data.redis.timeout}（3s），不在此处设置。
      */
     @Bean
     @ConditionalOnMissingBean
@@ -110,6 +113,7 @@ public class RedisConfig {
                         .connectTimeout(Duration.ofSeconds(3))
                         .build())
                 .disconnectedBehavior(ClientOptions.DisconnectedBehavior.REJECT_COMMANDS)
+                .pingBeforeActivateConnection(true)
                 .build());
     }
 }
