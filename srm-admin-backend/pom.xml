@@ -35,6 +35,7 @@
         <module>gsc-service-delivery</module>
         <module>gsc-service-supplier</module>
         <module>gsc-service-ai</module>
+        <module>gsc-service-risk</module>
     </modules>
 
     <dependencyManagement>

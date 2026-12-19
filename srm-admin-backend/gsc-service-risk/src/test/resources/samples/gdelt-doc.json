@@ -1,0 +1,44 @@
+{
+  "articles": [
+    {
+      "url": "https://example.com/news/export-controls-chips",
+      "url_mobile": "",
+      "title": "US announces new export control rules on advanced chips",
+      "seendate": "20261216T053000Z",
+      "socialimage": "",
+      "domain": "example.com",
+      "language": "English",
+      "sourcecountry": "United States"
+    },
+    {
+      "url": "https://example-b.com/business/tariff-steel",
+      "url_mobile": "",
+      "title": "New tariffs on steel imports take effect this week",
+      "seendate": "20261216T061500Z",
+      "socialimage": "",
+      "domain": "example-b.com",
+      "language": "English",
+      "sourcecountry": "Singapore"
+    },
+    {
+      "url": "",
+      "url_mobile": "",
+      "title": "Article without a source link must be dropped",
+      "seendate": "20261216T070000Z",
+      "socialimage": "",
+      "domain": "example.com",
+      "language": "English",
+      "sourcecountry": "United States"
+    },
+    {
+      "url": "https://example.com/news/blank-title",
+      "url_mobile": "",
+      "title": "",
+      "seendate": "20261216T070500Z",
+      "socialimage": "",
+      "domain": "example.com",
+      "language": "English",
+      "sourcecountry": "United States"
+    }
+  ]
+}

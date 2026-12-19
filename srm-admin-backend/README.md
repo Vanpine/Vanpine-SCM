@@ -29,6 +29,7 @@ gsc-backend
 ├── gsc-service-trade       # 交易域（采购需求、询盘、合同）
 ├── gsc-service-delivery    # 交付域（发货、验收、风险扫描）
 ├── gsc-service-supplier    # 供应商域（画像、尽调、智能匹配）
+├── gsc-service-risk        # 风险情报域（地缘/制裁/灾害事件采集与日报，Phase 0）
 └── deploy                  # 部署相关
     ├── docker-compose.yml      # 基础设施一键编排
     └── nacos-config/           # Nacos 配置备份（5 个 yaml）
@@ -64,6 +65,7 @@ docker compose up -d
 | 3 | gsc-service-supplier | 3082 | GscSupplierApplication |
 | 4 | gsc-service-trade | 3083 | GscTradeApplication |
 | 5 | gsc-service-delivery | 3084 | GscDeliveryApplication |
+| 6 | gsc-service-risk | 3086 | GscRiskApplication |
 
 ## 配置三层结构
 

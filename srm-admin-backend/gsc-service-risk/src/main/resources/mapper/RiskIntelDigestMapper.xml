@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="cn.greensmartplanet.gsc.risk.mapper.RiskIntelDigestMapper">
+
+    <!-- risk_intel_digest 全字段（禁止 SELECT *） -->
+    <sql id="Base_Column_List">
+        id, tenant_id, digest_date, total_events, high_count, medium_count, low_count, source_count,
+        type_counts, country_counts, top_events, summary, generated_at, create_time, update_time, is_deleted
+    </sql>
+
+    <resultMap id="BaseResultMap" type="cn.greensmartplanet.gsc.risk.entity.RiskIntelDigest">
+        <id column="id" property="id"/>
+        <result column="tenant_id" property="tenantId"/>
+        <result column="digest_date" property="digestDate"/>
+        <result column="total_events" property="totalEvents"/>
+        <result column="high_count" property="highCount"/>
+        <result column="medium_count" property="mediumCount"/>
+        <result column="low_count" property="lowCount"/>
+        <result column="source_count" property="sourceCount"/>
+        <result column="type_counts" property="typeCounts"/>
+        <result column="country_counts" property="countryCounts"/>
+        <result column="top_events" property="topEvents"/>
+        <result column="summary" property="summary"/>
+        <result column="generated_at" property="generatedAt"/>
+        <result column="create_time" property="createTime"/>
+        <result column="update_time" property="updateTime"/>
+        <result column="is_deleted" property="isDeleted"/>
+    </resultMap>
+
+    <!--
+      幂等写入日报：唯一键 uk_tenant_digest_date(tenant_id, digest_date) 命中时整行覆盖统计结果，
+      重跑同日日报只有一行。id 只在首次插入时生效，覆盖时不改主键（保持下游引用稳定）。
+    -->
+    <insert id="upsert">
+        INSERT INTO risk_intel_digest (
+            id, tenant_id, digest_date, total_events, high_count, medium_count, low_count, source_count,
+            type_counts, country_counts, top_events, summary, generated_at
+        ) VALUES (
+            #{id}, #{tenantId}, #{digestDate}, #{totalEvents}, #{highCount}, #{mediumCount}, #{lowCount},
+            #{sourceCount}, #{typeCounts}, #{countryCounts}, #{topEvents}, #{summary}, #{generatedAt}
+        )
+        ON DUPLICATE KEY UPDATE
+            total_events   = VALUES(total_events),
+            high_count     = VALUES(high_count),
+            medium_count   = VALUES(medium_count),
+            low_count      = VALUES(low_count),
+            source_count   = VALUES(source_count),
+            type_counts    = VALUES(type_counts),
+            country_counts = VALUES(country_counts),
+            top_events     = VALUES(top_events),
+            summary        = VALUES(summary),
+            generated_at   = VALUES(generated_at),
+            is_deleted     = 0
+    </insert>
+
+    <!-- 查某天已生成的日报 -->
+    <select id="selectByDate" resultMap="BaseResultMap">
+        SELECT <include refid="Base_Column_List"/>
+        FROM risk_intel_digest
+        WHERE tenant_id = #{tenantId}
+          AND digest_date = #{digestDate}
+          AND is_deleted = 0
+        LIMIT 1
+    </select>
+
+</mapper>
