@@ -19,6 +19,11 @@ spring:
         username: ${NACOS_USERNAME}
         password: ${NACOS_PASSWORD}
         namespace: ${NACOS_NAMESPACE}
+        # 注册 IP 兜底：换网络（Wi-Fi/VPN/DHCP）后本机 IP 会变，但 Nacos 客户端仍用启动时
+        # 探测到的旧 IP 续心跳，网关就会转发到不可达地址并报 ConnectTimeoutException（500）。
+        # 本机全栈联调时 export NACOS_DISCOVERY_IP=127.0.0.1 固定注册地址；
+        # 留空则回退 Nacos 客户端自动探测（NacosDiscoveryProperties.init 的 InetUtils 分支）。
+        ip: ${NACOS_DISCOVERY_IP:}
       config:
         server-addr: ${NACOS_ADDR}
         username: ${NACOS_USERNAME}
