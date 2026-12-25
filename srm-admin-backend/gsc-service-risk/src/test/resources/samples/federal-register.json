@@ -1,0 +1,36 @@
+{
+  "description": "Documents from Commerce Department and Treasury Department",
+  "count": 2,
+  "results": [
+    {
+      "document_number": "2026-25624",
+      "title": "Additions to the Entity List: advanced computing items",
+      "abstract": "The Bureau of Industry and Security is amending the Export Administration Regulations by adding entities to the Entity List.",
+      "html_url": "https://www.federalregister.gov/documents/2026/12/16/2026-25624/additions-to-the-entity-list",
+      "publication_date": "2026-12-16",
+      "type": "Rule",
+      "agencies": [
+        {"raw_name": "DEPARTMENT OF COMMERCE", "name": "Commerce Department", "slug": "commerce-department"}
+      ]
+    },
+    {
+      "document_number": "2026-25623",
+      "title": "Antidumping duty review on steel products",
+      "abstract": "Commerce preliminarily determines that steel products were sold below normal value.",
+      "html_url": "https://www.federalregister.gov/documents/2026/12/15/2026-25623/antidumping-duty-review",
+      "publication_date": "2026-12-15",
+      "type": "Notice",
+      "agencies": [
+        {"raw_name": "DEPARTMENT OF COMMERCE", "name": "Commerce Department", "slug": "commerce-department"}
+      ]
+    },
+    {
+      "document_number": "2026-25622",
+      "title": "Document without a published link must be dropped",
+      "abstract": "No html_url means we cannot cite the original text.",
+      "publication_date": "2026-12-14",
+      "type": "Notice",
+      "agencies": []
+    }
+  ]
+}

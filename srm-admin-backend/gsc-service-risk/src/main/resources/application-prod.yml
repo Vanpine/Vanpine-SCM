@@ -1,0 +1,26 @@
+# ==================== 生产环境配置（上线时填充） ====================
+# 激活方式：java -jar gsc-service-risk.jar --spring.profiles.active=prod
+# 生产环境所有配置走 Nacos（prod 命名空间），本文件仅作兜底
+# 上线前需填写：数据库、Redis、Nacos 引导等生产值（强制从环境变量读取，防止泄露）
+
+logging:
+  level:
+    cn.greensmartplanet.gsc.risk: info
+    org.springframework.security: warn
+
+gsc:
+  risk-intel:
+    # 生产默认全开；如需临时降载，可在 Nacos gsc-risk.yaml 里单独关某个源
+    sources:
+      gdelt:
+        enabled: true
+      gdacs:
+        enabled: true
+      federal-register:
+        enabled: true
+      ofac:
+        enabled: true
+      opensanctions:
+        enabled: true
+      un:
+        enabled: true

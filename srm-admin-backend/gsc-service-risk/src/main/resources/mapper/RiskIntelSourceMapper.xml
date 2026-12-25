@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="cn.greensmartplanet.gsc.risk.mapper.RiskIntelSourceMapper">
+
+    <!-- risk_intel_source 全字段（禁止 SELECT *） -->
+    <sql id="Base_Column_List">
+        id, tenant_id, source_code, source_name, source_type, base_url, enabled, min_interval_ms,
+        last_cursor, last_fetched_at, last_success_at, last_status, last_error,
+        success_count, failure_count, create_time, update_time, is_deleted
+    </sql>
+
+    <resultMap id="BaseResultMap" type="cn.greensmartplanet.gsc.risk.entity.RiskIntelSource">
+        <id column="id" property="id"/>
+        <result column="tenant_id" property="tenantId"/>
+        <result column="source_code" property="sourceCode"/>
+        <result column="source_name" property="sourceName"/>
+        <result column="source_type" property="sourceType"/>
+        <result column="base_url" property="baseUrl"/>
+        <result column="enabled" property="enabled"/>
+        <result column="min_interval_ms" property="minIntervalMs"/>
+        <result column="last_cursor" property="lastCursor"/>
+        <result column="last_fetched_at" property="lastFetchedAt"/>
+        <result column="last_success_at" property="lastSuccessAt"/>
+        <result column="last_status" property="lastStatus"/>
+        <result column="last_error" property="lastError"/>
+        <result column="success_count" property="successCount"/>
+        <result column="failure_count" property="failureCount"/>
+        <result column="create_time" property="createTime"/>
+        <result column="update_time" property="updateTime"/>
+        <result column="is_deleted" property="isDeleted"/>
+    </resultMap>
+
+    <!-- 按源编码查启用的源 -->
+    <select id="selectByCode" resultMap="BaseResultMap">
+        SELECT <include refid="Base_Column_List"/>
+        FROM risk_intel_source
+        WHERE source_code = #{sourceCode}
+          AND is_deleted = 0
+        LIMIT 1
+    </select>
+
+    <!-- 采集成功：回写游标与时间，成功计数 +1 -->
+    <update id="markSuccess">
+        UPDATE risk_intel_source
+        SET last_cursor    = #{cursor},
+            last_fetched_at = #{fetchedAt},
+            last_success_at = #{fetchedAt},
+            last_status     = 'SUCCESS',
+            last_error      = NULL,
+            success_count   = success_count + 1
+        WHERE id = #{id}
+          AND is_deleted = 0
+    </update>
+
+    <!-- 采集失败：只记状态与原因（不含任何密钥） -->
+    <update id="markFailure">
+        UPDATE risk_intel_source
+        SET last_fetched_at = #{fetchedAt},
+            last_status     = 'FAILED',
+            last_error      = #{error},
+            failure_count   = failure_count + 1
+        WHERE id = #{id}
+          AND is_deleted = 0
+    </update>
+
+</mapper>

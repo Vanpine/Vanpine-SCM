@@ -129,6 +129,19 @@ public final class SystemConstants {
      */
     public static final long DELIVERY_RISK_SCAN_LOCK_TTL = 240L;
     /**
+     * 地缘情报采集锁 TTL（秒）—— 按源分档，都取「调度周期 - 1 分钟」，
+     * 保证锁不跨轮次残留，同时覆盖单次采集（含限频等待与指数退避）的最长耗时。
+     * <p>GDELT/GDACS 每 15 分钟一轮；联邦公报每 30 分钟；OFAC/OpenSanctions/UN 每小时。
+     */
+    public static final long RISK_INTEL_GDELT_LOCK_TTL = 840L;
+    public static final long RISK_INTEL_GDACS_LOCK_TTL = 840L;
+    public static final long RISK_INTEL_FEDERAL_REGISTER_LOCK_TTL = 1740L;
+    public static final long RISK_INTEL_OFAC_LOCK_TTL = 3540L;
+    public static final long RISK_INTEL_OPENSANCTIONS_LOCK_TTL = 3540L;
+    public static final long RISK_INTEL_UN_LOCK_TTL = 3540L;
+    /** 地缘风险日报生成锁 TTL（秒）：29 分钟，覆盖单日全量统计 + upsert */
+    public static final long RISK_INTEL_DIGEST_LOCK_TTL = 1740L;
+    /**
      * AI 会话生成锁 TTL（秒）：3 分钟。同一会话同时只允许一个生成中，
      * 取值需略大于「streaming 占位视为残留」的阈值（AiChatServiceImpl.STALE_STREAMING_SECONDS=150s），
      * 避免正常生成还没结束锁就过期、第二个请求趁虚而入。

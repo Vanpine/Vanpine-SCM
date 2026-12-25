@@ -53,6 +53,23 @@ jobs:
       - name: Run tests
         run: python -m pytest -q
 
+  backend-risk:
+    name: Risk service build & tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: srm-admin-backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: maven
+      # 只构建风险情报域（-am 带上 gsc-common / gsc-framework）：单测全用本地样本，不需要 MySQL/Redis
+      - name: Compile & test gsc-service-risk
+        run: mvn -B -ntp -pl gsc-service-risk -am test
+
   deploy:
     name: Trigger Jenkins deploy
     needs: [frontend, ai-service]
