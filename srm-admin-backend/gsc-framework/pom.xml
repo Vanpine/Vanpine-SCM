@@ -54,6 +54,16 @@
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-data-redis</artifactId>
         </dependency>
+        <!--
+            Lettuce 连接池实现：Spring Boot 只有在 classpath 存在 commons-pool2 时才启用连接池，
+            否则 spring.data.redis.lettuce.pool.* 全部被忽略、所有线程共用一条连接——
+            笔记本睡眠/唤醒后这条连接假死，每个请求都要等满命令超时才失败。
+            加上它，Nacos 里已配的 max-active / time-between-eviction-runs 才会真正生效。
+        -->
+        <dependency>
+            <groupId>org.apache.commons</groupId>
+            <artifactId>commons-pool2</artifactId>
+        </dependency>
 
         <!-- JdbcTemplate：JdbcPermissionProvider 默认权限实现（共享单库直查） -->
         <dependency>
