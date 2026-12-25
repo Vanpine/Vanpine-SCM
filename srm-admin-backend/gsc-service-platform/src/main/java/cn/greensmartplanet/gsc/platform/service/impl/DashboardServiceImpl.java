@@ -2,6 +2,8 @@ package cn.greensmartplanet.gsc.platform.service.impl;
 
 import cn.greensmartplanet.gsc.api.delivery.DeliveryStatsClient;
 import cn.greensmartplanet.gsc.api.delivery.dto.DeliveryStatsDTO;
+import cn.greensmartplanet.gsc.api.risk.RiskIntelClient;
+import cn.greensmartplanet.gsc.api.risk.dto.RiskIntelOverviewDTO;
 import cn.greensmartplanet.gsc.api.trade.TradeStatsClient;
 import cn.greensmartplanet.gsc.api.trade.dto.TradeStatsDTO;
 import cn.greensmartplanet.gsc.platform.entity.Notification;
@@ -38,16 +40,22 @@ public class DashboardServiceImpl implements DashboardService {
     private static final List<String> TENANT_ACTIVE = List.of("active", "pending", "suspended");
     private static final List<String> TENANT_PENDING = List.of("pending");
     private static final DateTimeFormatter FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
+    /** 地缘风险默认地图窗口：24 小时（前端可切 168 / 720） */
+    private static final int DEFAULT_RISK_HOURS = 24;
+    /** 地缘风险事件流条数（工作台面板高度有限，8 条最合适） */
+    private static final int RISK_LATEST_TOP = 8;
 
     private final DashboardStatsMapper dashboardStatsMapper;
     private final NotificationMapper notificationMapper;
     // 询盘/合同计数归交易域，交付/超期计数归交付域，Feign 聚合（降级 0 不阻断工作台）
     private final TradeStatsClient tradeStatsClient;
     private final DeliveryStatsClient deliveryStatsClient;
+    // 地缘风险概览归风险情报域，Feign 聚合（降级空数据不阻断工作台）
+    private final RiskIntelClient riskIntelClient;
 
     /** 工作台聚合：按角色分发 stats/todos/近期动态，双身份合并采购+供应两组指标 */
     @Override
-    public Map<String, Object> getDashboard(Long tenantId, String role) {
+    public Map<String, Object> getDashboard(Long tenantId, String role, Integer riskHours) {
         // 1. 面板容器：stats 指标卡 + todos 待办项，按角色填充
         List<Map<String, Object>> stats = new ArrayList<>();
         List<Map<String, Object>> todos = new ArrayList<>();
@@ -75,12 +83,35 @@ public class DashboardServiceImpl implements DashboardService {
             default -> { /* TENANT_ADMIN / 其他：空面板，前端静态 quickActions 兜底 */ }
         }
 
-        // 3. 组装响应：stats + todos + 近期动态（复用通知表）
+        // 3. 地缘风险概览：全员可见（不分角色），Feign 聚合 risk 域。
+        //    risk 不可用时降级为空数据，工作台其余部分照常渲染（与 trade/delivery 同口径）
+        RiskIntelOverviewDTO riskIntel = loadRiskIntel(riskHours);
+
+        // 4. 组装响应：stats + todos + 近期动态（复用通知表）+ 地缘风险明细
+        //    注意：风险 KPI 不塞进 stats —— 前端 statGroups 有「stats 无 group 且长度=8 时
+        //    按采购/供应各切 4 张」的兜底逻辑，混入两张风险卡会打乱分组。
+        //    风险面板自带 KPI 行，直接消费 riskIntel 的计数字段。
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("stats", stats);
         result.put("todos", todos);
         result.put("recentActivities", buildRecentActivities(tenantId, role));
+        result.put("riskIntel", riskIntel);
         return result;
+    }
+
+    /**
+     * 拉取地缘风险概览（Feign → risk 域）
+     * <p>
+     * 窗口只认 24 / 168 / 720 三个值，其它按默认 24 处理 —— 收敛放在 risk 域做，
+     * 这里只负责把 null 换成默认值，避免两个地方各写一套校验规则。
+     * <p>
+     * 降级：Feign 失败由 RiskIntelClientFallbackFactory 兜住（返回空 DTO）；
+     * 这里再判一次 data 为 null，防止响应体缺 data 时工作台 NPE。
+     */
+    private RiskIntelOverviewDTO loadRiskIntel(Integer riskHours) {
+        int hours = riskHours == null ? DEFAULT_RISK_HOURS : riskHours;
+        RiskIntelOverviewDTO data = riskIntelClient.getOverview(hours, RISK_LATEST_TOP).getData();
+        return data == null ? RiskIntelOverviewDTO.empty() : data;
     }
 
     // ==================== 超管 ====================
@@ -90,9 +121,10 @@ public class DashboardServiceImpl implements DashboardService {
         // 1. 平台合同总数归交易域：Feign 聚合（tenantId=null 只取平台级总数，降级 0）
         long contractAll = tradeStatsClient.getDashboardStats(null).getData().getContractAll();
 
-        // 2. 指标卡：租户总数/今日活跃（无埋点占位 0）/待审核入驻/平台合同总数
+        // 2. 指标卡：租户总数 / 待审核入驻 / 平台合同总数
+        //    原「今日活跃租户」是硬编码 0 的占位（无埋点数据源），常年显示 0 反而误导，
+        //    待埋点接入后再加回，不要用假数据占位
         stats.add(stat("租户总数", dashboardStatsMapper.countTenantByStatuses(TENANT_ACTIVE), "个", "/admin/tenant", null));
-        stats.add(stat("今日活跃租户", 0, "个", "/admin/tenant", null));
         stats.add(stat("待审核入驻", dashboardStatsMapper.countTenantByStatuses(TENANT_PENDING), "个", "/admin/application", null));
         stats.add(stat("平台合同总数", contractAll, "份", null, null));
 

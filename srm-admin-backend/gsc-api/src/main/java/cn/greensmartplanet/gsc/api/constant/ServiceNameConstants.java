@@ -22,6 +22,9 @@ public class ServiceNameConstants {
     /** 供应商域服务（尽调/画像/AI匹配/对接） */
     public static final String GSC_SUPPLIER_SERVICE = "gsc-service-supplier";
 
+    /** 风险情报域服务（地缘政治/贸易/制裁/灾害事件的采集、去重与汇总） */
+    public static final String GSC_RISK_SERVICE = "gsc-service-risk";
+
     private ServiceNameConstants() {
     }
 }

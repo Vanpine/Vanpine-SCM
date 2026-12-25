@@ -106,6 +106,8 @@ export const asyncRoutes = [
         meta: { title: '制裁名单库', permissions: ['sanction'] },
       },
 
+      // 地缘风险已并入工作台（Dashboard），不再有独立菜单与路由
+
       // ---- AI 知识库 ----
       {
         path: 'ai/knowledge',

@@ -116,6 +116,24 @@ public class RiskIntelCollectService {
     }
 
     /**
+     * 手动触发：逐个已装配的源执行一轮采集
+     * <p>
+     * 供超管「立即采集」按钮使用。调用方必须异步化——全量名单源单轮可能耗时数分钟，
+     * 同步执行会打穿网关 response-timeout。本方法自身仍是同步阻塞的。
+     * <p>
+     * 多实例安全：每个源在 {@link #collect} 内部各抢一把 Redis 锁，别的实例正在跑的源会被跳过，
+     * 不会出现多实例同时打同一个第三方源。单个源失败不影响后续源（异常在 collect 内已隔离）。
+     *
+     * @param lockTtlSeconds 锁 TTL，必须大于单轮最长耗时
+     */
+    public void collectAll(long lockTtlSeconds) {
+        // 按采集器装配顺序遍历；Map.copyOf 不保证顺序，但对「全量触发」无影响
+        for (String sourceCode : collectors.keySet()) {
+            collect(sourceCode, lockTtlSeconds);
+        }
+    }
+
+    /**
      * 抢采集锁（Redis setIfAbsent + TTL）。
      * <p>Redis 不可用时保守跳过：宁可本轮不采（下轮会补），也不要多实例同时打同一个源。
      */

@@ -31,12 +31,14 @@ public class DashboardController {
 
     private final DashboardService dashboardService;
 
-    /** 获取工作台数据（按角色返回 stats/todos/recentActivities） */
+    /** 获取工作台数据（按角色返回 stats/todos/recentActivities + 全员可见的 riskIntel） */
     @Operation(summary = "工作台统计")
     @GetMapping
     public R<Map<String, Object>> getDashboard(
             @Parameter(description = "角色标识") @RequestParam(required = false) String role,
+            @Parameter(description = "地缘风险地图窗口（小时）：24/168/720，默认 24")
+            @RequestParam(required = false) Integer riskHours,
             @AuthenticationPrincipal JwtUserDetails user) {
-        return R.ok(dashboardService.getDashboard(user.getTenantId(), role));
+        return R.ok(dashboardService.getDashboard(user.getTenantId(), role, riskHours));
     }
 }

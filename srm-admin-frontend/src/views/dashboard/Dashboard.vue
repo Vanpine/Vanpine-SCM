@@ -8,25 +8,22 @@
     </div>
 
     <template v-else>
-      <!-- 页头：深色欢迎条 -->
+      <!--
+        页头欢迎条：精简为单行。
+        原右侧「最近登录」显示的是 new Date()（今天日期），登录接口并未返回 lastLoginTime，
+        等于把一个假数据当登录时间展示；直接去掉，等后端补字段再加。
+        用户/角色信息顶部栏已有，这里只保留一句问候 + 租户与角色标签。
+      -->
       <el-card class="welcome-card" shadow="never">
         <div class="welcome-inner">
-          <div class="welcome-text">
-            <h1>欢迎回来，{{ authStore.user?.realName || authStore.username }}</h1>
-            <p>
-              <span>{{ authStore.tenantCode }}</span>
-              <el-tag v-for="r in (authStore.user?.roleNames || [])" :key="r" size="small" :type="roleTagType(r)">
-                {{ r }}
-              </el-tag>
-              <el-tag v-if="currentRole === 'BOTH'" size="small" type="warning">
-                采购商+供应商
-              </el-tag>
-            </p>
-          </div>
-          <div class="welcome-time">
-            <span class="time-label">最近登录</span>
-            <span class="time-value">{{ today }}</span>
-          </div>
+          <h1>欢迎回来，{{ authStore.user?.realName || authStore.username }}</h1>
+          <p>
+            <span>{{ authStore.tenantCode }}</span>
+            <el-tag v-for="r in (authStore.user?.roleNames || [])" :key="r" size="small" :type="roleTagType(r)">
+              {{ r }}
+            </el-tag>
+            <el-tag v-if="currentRole === 'BOTH'" size="small" type="warning">采购商+供应商</el-tag>
+          </p>
         </div>
       </el-card>
 
@@ -34,7 +31,14 @@
       <div v-for="group in statGroups" :key="group.title || 'default'" class="stat-group">
         <div v-if="group.title" class="group-title">{{ group.title }}</div>
         <el-row :gutter="16" class="stats-row">
-          <el-col v-for="(card, idx) in group.items" :key="`${card.label}-${idx}`" :xs="12" :sm="12" :md="6">
+          <!-- 列宽按实际卡片数均分：超管 3 张时各占 1/3，不留 1/4 的空白 -->
+          <el-col
+            v-for="(card, idx) in group.items"
+            :key="`${card.label}-${idx}`"
+            :xs="12"
+            :sm="12"
+            :md="24 / Math.max(group.items.length, 1)"
+          >
             <el-card
               shadow="never"
               class="stat-card"
@@ -50,8 +54,8 @@
         </el-row>
       </div>
 
-      <!-- 待办：有数的排前面，查看全部走第一条待处理 -->
-      <el-card v-if="sortedTodos.length" shadow="never" class="section-card">
+      <!-- 待办：全部为 0 时不占版面（没有待办就是没有，不需要一张卡片告诉你「0」） -->
+      <el-card v-if="hasTodos" shadow="never" class="section-card">
         <template #header>
           <div class="section-head">
             <span class="section-title">待办事项</span>
@@ -72,8 +76,23 @@
         </div>
       </el-card>
 
+      <!--
+        地缘风险监控：从页面最底部提到这里。
+        它是本工作台唯一带实时数据的监控区（60s 轮询 + 世界地图 + 事件流），
+        原来排在「快捷入口/近期动态」之后，需要滚动才能看到，价值被埋没。
+      -->
+      <RiskIntelPanel
+        :risk-intel="data.riskIntel || {}"
+        :risk-hours="riskHours"
+        :can-operate="canOperate"
+        :live="live"
+        @update:risk-hours="handleRiskHoursChange"
+        @refresh="loadDashboard"
+      />
+
       <el-row :gutter="16" class="bottom-row">
-        <el-col :xs="24" :md="8">
+        <!-- 近期动态为空时（超管恒为空）快捷入口占满整行，不留半屏空白 -->
+        <el-col :xs="24" :md="hasActivities ? 8 : 24">
           <el-card shadow="never" class="section-card">
             <template #header><span class="section-title">快捷入口</span></template>
             <div class="quick-grid">
@@ -90,10 +109,10 @@
             </div>
           </el-card>
         </el-col>
-        <el-col :xs="24" :md="16">
+        <el-col v-if="hasActivities" :xs="24" :md="16">
           <el-card shadow="never" class="section-card">
             <template #header><span class="section-title">近期动态</span></template>
-            <div v-if="data.recentActivities?.length" class="activity-list">
+            <div class="activity-list">
               <div
                 v-for="(act, i) in data.recentActivities"
                 :key="i"
@@ -104,17 +123,6 @@
                 <span class="activity-desc">{{ act.desc }}</span>
                 <span class="activity-time">{{ act.time }}</span>
               </div>
-            </div>
-            <div v-else class="empty-hint">
-              <span>暂无动态</span>
-              <el-button
-                v-if="quickActions[0]"
-                link
-                type="primary"
-                @click="goLink(quickActions[0].path)"
-              >
-                从{{ quickActions[0].label }}开始
-              </el-button>
             </div>
           </el-card>
         </el-col>
@@ -129,6 +137,8 @@ import { useRouter } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import { usePermissionStore } from '@/stores/permission'
 import { fetchDashboardStats } from '@/api/dashboard'
+import RiskIntelPanel from './components/RiskIntelPanel.vue'
+import { useDashboardPolling } from '@/composables/useDashboardPolling'
 import { ROLE_TAG_TYPE_MAP } from '@/constants'
 import {
   Document,
@@ -146,10 +156,10 @@ const router = useRouter()
 const authStore = useAuthStore()
 const permissionStore = usePermissionStore()
 
-const today = new Date().toLocaleDateString('zh-CN', { year: 'numeric', month: 'long', day: 'numeric', weekday: 'long' })
-
 const loading = ref(true)
 const dashboardData = ref({ stats: [], todos: [], recentActivities: [] })
+/** 地缘风险地图窗口（小时）：24 / 168 / 720 */
+const riskHours = ref(24)
 
 /** 后端未带 link 时按指标名兜底，保证卡片可跳转 */
 const STAT_LINK_FALLBACK = {
@@ -161,7 +171,6 @@ const STAT_LINK_FALLBACK = {
   已中标: '/procurement/inquiry',
   待发货: '/delivery/manage/shipment',
   租户总数: '/admin/tenant',
-  今日活跃租户: '/admin/tenant',
   待审核入驻: '/admin/application',
 }
 
@@ -260,6 +269,12 @@ const todoHomeLink = computed(() => {
   return hit?.link || ''
 })
 
+/** 有待办才渲染待办卡片：全部为 0 时一张写着「0」的卡片只是噪音 */
+const hasTodos = computed(() => sortedTodos.value.some((t) => Number(t.count) > 0))
+
+/** 有动态才渲染近期动态卡片，把空间让给快捷入口（超管的近期动态后端恒为空） */
+const hasActivities = computed(() => (data.value.recentActivities?.length || 0) > 0)
+
 function statLink(card) {
   return card?.link || STAT_LINK_FALLBACK[card?.label] || ''
 }
@@ -273,16 +288,42 @@ function goLink(link) {
   if (link) router.push(link)
 }
 
+/** 地缘风险的运维入口（立即采集 / 生成日报）只对超管开放，与后端 @PreAuthorize 口径一致 */
+const canOperate = computed(() => currentRole.value === 'SUPER_ADMIN')
+
+/** 拉一次工作台数据（首屏与轮询共用） */
+async function loadDashboard() {
+  const res = await fetchDashboardStats(currentRole.value, riskHours.value)
+  dashboardData.value = res?.data || { stats: [], todos: [], recentActivities: [] }
+}
+
 onMounted(async () => {
   try {
-    const res = await fetchDashboardStats(currentRole.value)
-    dashboardData.value = res?.data || { stats: [], todos: [], recentActivities: [] }
+    await loadDashboard()
   } catch {
     dashboardData.value = { stats: [], todos: [], recentActivities: [] }
   } finally {
+    // 骨架只给首屏看；后续轮询静默覆盖数据，不闪骨架
     loading.value = false
   }
 })
+
+// 60 秒轮询：地缘风险要求「实时监控」，其余指标顺带一起刷新。
+// 页面切到后台时自动跳过，卸载时清定时器（见 composables/useDashboardPolling）
+const { live } = useDashboardPolling(async () => {
+  if (loading.value) return // 首屏还没回来就别并发重复请求
+  await loadDashboard()
+})
+
+/** 切换地图窗口：带新参数立刻重拉一次，不必等下一轮轮询 */
+async function handleRiskHoursChange(hours) {
+  riskHours.value = hours
+  try {
+    await loadDashboard()
+  } catch {
+    /* 拦截器已统一提示，这里只做状态恢复 */
+  }
+}
 </script>
 
 <style scoped>
@@ -297,47 +338,32 @@ onMounted(async () => {
 }
 
 .welcome-card :deep(.el-card__body) {
-  padding: 24px 28px;
+  padding: 16px 24px;
 }
 
+/* 单行布局：问候语与租户/角色标签并排，不再占两行 */
 .welcome-inner {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
   gap: 16px;
+  flex-wrap: wrap;
 }
 
-.welcome-text h1 {
+.welcome-inner h1 {
   color: #fff;
-  font-size: 20px;
-  font-weight: 700;
-  margin-bottom: 12px;
+  font-size: 17px;
+  font-weight: 600;
+  margin: 0;
 }
 
-.welcome-text p {
+.welcome-inner p {
   color: rgba(255, 255, 255, 0.55);
   font-size: 13px;
   display: flex;
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
-}
-
-.welcome-time {
-  text-align: right;
-}
-
-.time-label {
-  display: block;
-  font-size: 12px;
-  color: rgba(255, 255, 255, 0.35);
-  margin-bottom: 4px;
-}
-
-.time-value {
-  font-size: 14px;
-  color: rgba(255, 255, 255, 0.7);
+  margin: 0;
 }
 
 .stat-group {
@@ -489,7 +515,8 @@ onMounted(async () => {
 
 .quick-grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  /* auto-fit：卡片变宽（近期动态为空时占满整行）时按钮均分整行，不会挤在左边留半屏空白 */
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
   gap: 12px;
   padding: 8px 0 8px;
 }
@@ -569,18 +596,8 @@ onMounted(async () => {
   white-space: nowrap;
 }
 
-.empty-hint {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 24px 0 16px;
-  font-size: 14px;
-  color: rgba(0, 0, 0, 0.45);
-}
-
 @media (max-width: 768px) {
-  .todo-grid,
-  .quick-grid {
+  .todo-grid {
     grid-template-columns: 1fr;
   }
 }

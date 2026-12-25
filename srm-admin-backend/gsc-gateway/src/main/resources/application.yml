@@ -199,6 +199,14 @@ spring:
             # /api/admin/delivery-risk/** -> gsc-service-delivery
             - Path=/api/admin/delivery-risk/**
 
+        # 风险情报域：地缘事件查询、采集触发与日报（超管）
+        # /api/admin/risk-intel/** -> gsc-service-risk
+        # 采集是异步返回、列表查询为轻量索引命中，沿用全局 response-timeout 即可
+        - id: risk-intel
+          uri: lb://gsc-service-risk
+          predicates:
+            - Path=/api/admin/risk-intel/**
+
         # AI 域：对话机器人（会话/消息/知识库文档/流式对话）
         - id: ai-chat
           uri: lb://gsc-service-ai

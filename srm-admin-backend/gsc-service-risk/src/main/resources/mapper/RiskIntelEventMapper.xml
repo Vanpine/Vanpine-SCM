@@ -84,5 +84,159 @@
         ORDER BY severity DESC, COALESCE(published_at, fetched_at) DESC
         LIMIT #{limit}
     </select>
+    <!--
+      列表页公共过滤条件：抽出来供 selectPageForAdmin / countForAdmin 共用，
+      避免两处条件漂移导致总数与实际记录数不一致（分页器页码错乱）
+      ⚠️ 平台级公共事件（tenant_id = 0），不按租户过滤：地缘情报对所有租户一致，
+         租户差异体现在订阅（risk_intel_watchlist）与告警（risk_intel_alert）侧
+    -->
+    <sql id="Admin_Filter">
+        WHERE e.is_deleted = 0
+          AND e.status IN ('RAW', 'NORMALIZED')
+        <if test="eventType != null and eventType != ''">
+            AND e.event_type = #{eventType}
+        </if>
+        <if test="minSeverity != null">
+            AND e.severity &gt;= #{minSeverity}
+        </if>
+        <if test="keyword != null and keyword != ''">
+            AND (e.title LIKE CONCAT('%', #{keyword}, '%') OR e.summary LIKE CONCAT('%', #{keyword}, '%'))
+        </if>
+        <!--
+          国家过滤：工作台地图点击某个国家后下钻到该国事件列表。
+          入参是 ISO2 码归一出的**原始写法集合**（"China"/"CN"/"中国" 混存），
+          countries 是 JSON 数组，用 JSON_CONTAINS 逐写法匹配。
+          ⚠️ JSON_CONTAINS 要求第二个参数是合法 JSON，因此这里拼成 '"China"' 形式；
+          写法已在 CountryNormalizer 里收集，不含引号与反斜杠，可安全拼接。
+        -->
+        <if test="countryAliases != null and countryAliases.size() > 0">
+            AND (
+            <foreach collection="countryAliases" item="alias" separator=" OR ">
+                JSON_CONTAINS(e.countries, CONCAT('&quot;', #{alias}, '&quot;'))
+            </foreach>
+            )
+        </if>
+    </sql>
+
+    <!--
+      超管列表页：联表来源表带出 source_code / source_name
+      索引说明：可命中 idx_type_fetched(event_type, fetched_at) 的 event_type 前缀过滤；
+      排序用 COALESCE(published_at, fetched_at) 无法走索引，事件量增长到十万级后
+      建议加生成列 published_sort = COALESCE(published_at, fetched_at) 并建索引
+    -->
+    <select id="selectPageForAdmin" resultType="cn.greensmartplanet.gsc.risk.projection.RiskIntelEventRow">
+        SELECT e.id             AS id,
+               e.title          AS title,
+               e.summary        AS summary,
+               e.url            AS url,
+               e.event_type     AS eventType,
+               e.severity       AS severity,
+               e.confidence     AS confidence,
+               e.published_at   AS publishedAt,
+               e.fetched_at     AS fetchedAt,
+               e.status         AS status,
+               s.source_code    AS sourceCode,
+               s.source_name    AS sourceName
+        FROM risk_intel_event e
+        LEFT JOIN risk_intel_source s ON s.id = e.source_id
+        <include refid="Admin_Filter"/>
+        ORDER BY COALESCE(e.published_at, e.fetched_at) DESC, e.id DESC
+        LIMIT #{limit} OFFSET #{offset}
+    </select>
+
+    <!-- 列表页总数：条件必须与 selectPageForAdmin 完全一致 -->
+    <select id="countForAdmin" resultType="long">
+        SELECT COUNT(*)
+        FROM risk_intel_event e
+        <include refid="Admin_Filter"/>
+    </select>
+
+    <!--
+      ==================== 工作台概览（地缘风险指挥中心） ====================
+
+      公共口径：只统计 status IN ('RAW','NORMALIZED')，排除 MERGED（同事件重复归并）与
+      DISCARDED（校验失败），与 Admin_Filter / 日报口径一致。
+      时钟基准统一用 published_at —— 入库时源未给时间已回填 fetched_at，实际不会为空。
+    -->
+
+    <!--
+      按国家聚合：JSON_TABLE 把 countries 数组展开成行，再按原始标签分组。
+      为什么要 COUNT(DISTINCT e.id)：一个事件的 countries 数组可能含重复值
+      （如生成了 ["US","US"]），不 DISTINCT 会把同一事件重复计数，地图数字虚高。
+      索引：idx_published_at 做窗口范围扫描。
+    -->
+    <select id="selectCountryRisk" resultType="cn.greensmartplanet.gsc.risk.projection.CountryRiskRow">
+        SELECT jt.raw                                                    AS rawCountry,
+               COUNT(DISTINCT e.id)                                      AS eventCount,
+               MAX(e.severity)                                           AS maxSeverity,
+               COUNT(DISTINCT CASE WHEN e.severity &gt;= #{highThreshold}
+                                   THEN e.id END)                        AS highCount
+        FROM risk_intel_event e
+        JOIN JSON_TABLE(e.countries, '$[*]' COLUMNS (raw VARCHAR(64) PATH '$')) jt
+        WHERE e.status IN ('RAW', 'NORMALIZED')
+          AND e.is_deleted = 0
+          AND e.published_at &gt;= #{since}
+        GROUP BY jt.raw
+    </select>
+
+    <!-- 类型分布：按事件数倒序；同数量按类型字典序，保证重跑结果稳定 -->
+    <select id="countByTypeSince" resultType="cn.greensmartplanet.gsc.risk.projection.TypeCountRow">
+        SELECT e.event_type       AS eventType,
+               COUNT(*)           AS eventCount
+        FROM risk_intel_event e
+        WHERE e.status IN ('RAW', 'NORMALIZED')
+          AND e.is_deleted = 0
+          AND e.published_at &gt;= #{since}
+        GROUP BY e.event_type
+        ORDER BY eventCount DESC, eventType ASC
+    </select>
+
+    <!--
+      工作台事件流：最新 N 条。
+      索引：idx_published_at 反向扫描 + LIMIT，无 filesort。
+      countries 带出来供 Service 推导中文国家名（SQL 不做 JSON 解析，保持简单）。
+    -->
+    <select id="selectLatestBrief" resultType="cn.greensmartplanet.gsc.risk.projection.LatestEventRow">
+        SELECT e.id             AS id,
+               e.title          AS title,
+               e.event_type     AS eventType,
+               e.severity       AS severity,
+               e.published_at   AS publishedAt,
+               e.url            AS url,
+               e.countries      AS countries
+        FROM risk_intel_event e
+        WHERE e.status IN ('RAW', 'NORMALIZED')
+          AND e.is_deleted = 0
+        ORDER BY e.published_at DESC
+        LIMIT #{limit}
+    </select>
+
+    <!-- KPI：近 N 小时高危事件数 -->
+    <select id="countHighSeveritySince" resultType="int">
+        SELECT COUNT(*)
+        FROM risk_intel_event e
+        WHERE e.status IN ('RAW', 'NORMALIZED')
+          AND e.is_deleted = 0
+          AND e.published_at &gt;= #{since}
+          AND e.severity &gt;= #{minSeverity}
+    </select>
+
+    <!-- KPI：自某时刻起的全部新增事件数 -->
+    <select id="countSince" resultType="int">
+        SELECT COUNT(*)
+        FROM risk_intel_event e
+        WHERE e.status IN ('RAW', 'NORMALIZED')
+          AND e.is_deleted = 0
+          AND e.published_at &gt;= #{since}
+    </select>
+
+    <!-- KPI：窗口内有产出的数据源数 -->
+    <select id="countDistinctSourceSince" resultType="int">
+        SELECT COUNT(DISTINCT e.source_id)
+        FROM risk_intel_event e
+        WHERE e.status IN ('RAW', 'NORMALIZED')
+          AND e.is_deleted = 0
+          AND e.published_at &gt;= #{since}
+    </select>
 
 </mapper>

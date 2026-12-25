@@ -27,6 +27,16 @@
             <artifactId>gsc-common</artifactId>
             <version>${project.version}</version>
         </dependency>
+        <!--
+          gsc-api：服务间 Feign 契约。本服务作为 RiskIntelClient 的**提供方**，
+          内部接口 /internal/risk-intel/overview 直接返回契约 DTO（RiskIntelOverviewDTO），
+          因此需要依赖契约模块（与 delivery 依赖 gsc-api 提供 DeliveryStatsDTO 同理）。
+        -->
+        <dependency>
+            <groupId>cn.greensmartplanet</groupId>
+            <artifactId>gsc-api</artifactId>
+            <version>${project.version}</version>
+        </dependency>
         <!-- Nacos 服务发现 -->
         <dependency>
             <groupId>com.alibaba.cloud</groupId>
@@ -60,10 +70,40 @@
             <artifactId>commons-csv</artifactId>
             <version>1.10.0</version>
         </dependency>
+        <!-- Knife4j API 文档：framework 里是 optional，暴露 HTTP 接口的服务必须自己引入（@Tag/@Operation 需要） -->
+        <dependency>
+            <groupId>com.github.xiaoymin</groupId>
+            <artifactId>knife4j-openapi3-jakarta-spring-boot-starter</artifactId>
+        </dependency>
+        <!--
+          OpenFeign：framework 的 TenantFeignInterceptor 依赖 feign.RequestInterceptor，
+          不引入会在自动装配阶段抛 NoClassDefFoundError（本项目 5 个业务服务均引入）。
+          本服务当前不调外部服务，但保留该依赖以与框架装配约定一致，
+          后续做「在途交付读取」时可直接用 Feign 契约（gsc-api）。
+        -->
+        <dependency>
+            <groupId>org.springframework.cloud</groupId>
+            <artifactId>spring-cloud-starter-openfeign</artifactId>
+        </dependency>
+        <!-- Feign 客户端负载均衡（lb:// 服务名解析必需） -->
+        <dependency>
+            <groupId>org.springframework.cloud</groupId>
+            <artifactId>spring-cloud-starter-loadbalancer</artifactId>
+        </dependency>
         <!-- 健康检查 -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-actuator</artifactId>
+        </dependency>
+        <!--
+          RabbitMQ：项目规范要求 @AuditLog 审计事件走 MQ 由 platform 消费落库。
+          framework 的 GscFrameworkAutoConfiguration#mqAuditLogSink(RabbitTemplate) 用了方法级
+          @ConditionalOnClass，Spring introspect 配置类时仍要加载 RabbitTemplate 类——
+          不引入本依赖会在启动期抛 NoClassDefFoundError。本项目 5 个业务服务均引入，本服务对齐。
+        -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-amqp</artifactId>
         </dependency>
         <!-- 链路追踪：日志带 traceId + 上报 Zipkin（框架层引入传递） -->
         <dependency>
