@@ -6,7 +6,7 @@ import cn.greensmartplanet.gsc.risk.support.EventTypeClassifier;
 import cn.greensmartplanet.gsc.risk.support.ExternalIds;
 import cn.greensmartplanet.gsc.risk.support.RiskIntelHttpClient;
 import cn.greensmartplanet.gsc.risk.support.RiskIntelHttpClientFactory;
-import cn.greensmartplanet.gsc.risk.support.SeverityBaselines;
+import cn.greensmartplanet.gsc.risk.support.SeverityScorer;
 import cn.greensmartplanet.gsc.risk.support.Times;
 import cn.greensmartplanet.gsc.risk.support.Texts;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -51,7 +51,7 @@ public class FederalRegisterCollector implements RiskEventCollector {
         this.properties = properties;
         this.objectMapper = objectMapper;
         RiskIntelProperties.FederalRegister config = properties.getSources().getFederalRegister();
-        this.httpClient = httpClientFactory.create(SOURCE_CODE, config.getMinIntervalMillis(), false);
+        this.httpClient = httpClientFactory.create(SOURCE_CODE, config.getMinIntervalMillis());
     }
 
     @Override
@@ -184,8 +184,8 @@ public class FederalRegisterCollector implements RiskEventCollector {
         }
 
         // 4. 类型：标题+摘要关键词归类；联邦公报刊物至少是政策，兜底 POLICY
-        RiskEventType type = EventTypeClassifier.classify(
-                abstractText == null ? title : title + " " + abstractText, RiskEventType.POLICY);
+        String classifyText = abstractText == null ? title : title + " " + abstractText;
+        RiskEventType type = EventTypeClassifier.classify(classifyText, RiskEventType.POLICY);
 
         return CollectedEvent.builder()
                 .externalId(ExternalIds.prefixed("fr:", documentNumber))
@@ -195,7 +195,7 @@ public class FederalRegisterCollector implements RiskEventCollector {
                 .evidenceQuote(abstractText == null ? title : Texts.truncate(abstractText, 500))
                 .publishedAt(publishedAt)
                 .eventType(type)
-                .severity(Math.max(60, SeverityBaselines.of(type)))
+                .severity(SeverityScorer.score(type, classifyText))
                 .confidence(new BigDecimal("0.900"))
                 .countries(List.of(COUNTRY_US))
                 .actors(actors)

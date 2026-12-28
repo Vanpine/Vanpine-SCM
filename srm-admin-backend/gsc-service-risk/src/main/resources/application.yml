@@ -58,7 +58,6 @@ gsc:
     http:
       connect-timeout-millis: 10000
       read-timeout-millis: 60000
-      bulk-read-timeout-millis: 300000
       max-attempts: 3
       backoff-base-millis: 5000
       backoff-max-millis: 60000
@@ -71,14 +70,25 @@ gsc:
       window-limit: 20000
       top-events: 20
     sources:
-      # 全球新闻事件（限流最严：1 请求 / 5 秒，429 走指数退避）
+      # 全球新闻事件。
+      # ⚠️ 实测结论（2026-12-26，一整轮压测）：
+      #   1) 该源对出口 IP 有一个**未公开的请求配额**，按请求数累计；用超后持续返回 429，
+      #      静默 6 分钟也不恢复（恢复是小时级的）。文档写的「1 请求 / 5 秒」不是真实约束。
+      #   2) 重试**只会更快耗尽配额**、并不能提高成功率；调大间隔、简化 query 同样无效
+      #      （单词 / 两词 OR / 带引号短语 / 七项 OR 全部出现过 429）。
+      #   因此这里把 max-attempts 设为 1：单轮只打一次，失败就交给下一个 15 分钟周期。
+      #   timespan=1d 保证失败轮的数据窗口会被后续成功轮重新覆盖，靠外部 ID（文章 URL）
+      #   幂等去重，不会丢数据。
+      #   ⚠️ 若长期仍是 0 产出，说明该 IP 配额已被限死，需换新闻源或走 GDELT 批量导出文件
+      #      （data.gdeltproject.org/gdeltv2/*.export.CSV.zip，无配额，但不含新闻标题）。
       gdelt:
         enabled: true
         url: https://api.gdeltproject.org/api/v2/doc/doc
-        min-interval-millis: 5000
-        max-records: 100
+        min-interval-millis: 15000
+        max-records: 250
         timespan: 1d
         query: sanctions OR tariff OR "export control" OR "trade restrictions" OR "supply chain" OR "port congestion" OR "shipping disruption"
+        max-attempts: 1
       # 台风/洪水/地震/火山（GDACS 全球灾害预警 RSS）
       gdacs:
         enabled: true
@@ -99,23 +109,28 @@ gsc:
           - RULE
           - NOTICE
           - PRESDOCU
-      # 美国 OFAC SDN 全量名单（约 6MB CSV，增量靠 external_id 幂等）
-      ofac:
-        enabled: true
-        url: https://sanctionslistservice.ofac.treas.gov/api/PublicationPreview/exports/SDN.CSV
-        min-interval-millis: 10000
-        max-records-per-run: 0
-      # OpenSanctions 全球制裁名单（先读 index.json 判版本，版本未变不下载全量 CSV）
-      opensanctions:
-        enabled: true
-        index-url: https://data.opensanctions.org/datasets/latest/sanctions/index.json
-        target-resource: targets.simple.csv
-        min-interval-millis: 10000
-        change-lookback-days: 3
-        max-records-per-run: 0
-      # 联合国安理会 consolidated 制裁名单（约 2MB XML）
-      un:
-        enabled: true
-        url: https://scsanctions.un.org/resources/xml/en/consolidated.xml
-        min-interval-millis: 10000
-        max-records-per-run: 0
+      # 航运/供应链垂直媒体 RSS —— GDELT 的稳定替代。
+      # 选型依据（2026-12-26 实测，本地与阿里云服务器双侧验证）：
+      #   gCaptain 1.3s/12 条、Supply Chain Dive 3.2s/10 条、Hellenic Shipping 1.4s/20 条，全部 200；
+      #   UN News 在服务器侧返回 0 条、BBC/AlJazeera 25s 超时，均已排除。
+      # 加源只需在这追加一段：采集器按 code 注册，调度器循环遍历本列表。
+      # ⚠️ fallback-type 一律用 OTHER（中性）：它只在「关键词规则一个都没命中」时生效，
+      #    若按媒体内容设成 PORT_CONGESTION 之类具体类型，等于把所有未识别新闻都打成港口拥堵
+      #    （实测把「波罗的海交易所主席致辞」「再保险安排」都标成了港口拥堵）。
+      #    真正的类型判定交给 EventTypeClassifier 的关键词规则。
+      news-feeds:
+        - code: gcaptain
+          name: gCaptain 航运新闻
+          url: https://gcaptain.com/feed/
+          min-interval-millis: 10000
+          fallback-type: OTHER
+        - code: supplychaindive
+          name: Supply Chain Dive
+          url: https://www.supplychaindive.com/feeds/news/
+          min-interval-millis: 10000
+          fallback-type: OTHER
+        - code: hellenicshipping
+          name: Hellenic Shipping News
+          url: https://www.hellenicshippingnews.com/feed/
+          min-interval-millis: 10000
+          fallback-type: OTHER

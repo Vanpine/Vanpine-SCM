@@ -1,5 +1,6 @@
 package cn.greensmartplanet.gsc.platform.service;
 
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -19,9 +20,10 @@ public interface DashboardService {
      * 工作台聚合：按角色分发 stats/todos/近期动态，双身份合并采购+供应两组指标
      *
      * @param tenantId  租户ID（超管传 null）
-     * @param role      角色标识（SUPER_ADMIN / TENANT_ADMIN / BUYER / SUPPLIER / BOTH）
+     * @param roles     当前登录用户的角色列表（来自 JWT 声明，<b>不接受前端传值</b>）；
+     *                  由服务内部推导视角：SUPER_ADMIN / TENANT_ADMIN / BUYER / SUPPLIER / BOTH
      * @param riskHours 地缘风险地图窗口（小时）：24 / 168 / 720；null 按 24 处理
      * @return {stats, todos, recentActivities, riskIntel}
      */
-    Map<String, Object> getDashboard(Long tenantId, String role, Integer riskHours);
+    Map<String, Object> getDashboard(Long tenantId, List<String> roles, Integer riskHours);
 }

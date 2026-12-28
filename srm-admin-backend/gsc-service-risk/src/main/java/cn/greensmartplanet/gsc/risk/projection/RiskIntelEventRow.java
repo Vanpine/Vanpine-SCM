@@ -52,6 +52,6 @@ public class RiskIntelEventRow {
     /** 来源编码（如 gdelt / ofac），联表 risk_intel_source 得到 */
     private String sourceCode;
 
-    /** 来源中文名（如 OFAC SDN CSV），联表 risk_intel_source 得到 */
+    /** 来源中文名（如 GDACS 全球灾害预警 RSS），联表 risk_intel_source 得到 */
     private String sourceName;
 }

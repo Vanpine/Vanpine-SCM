@@ -138,4 +138,68 @@ class CountryNormalizerTest {
         assertTrue(CountryNormalizer.toIso2List("").isEmpty());
         assertTrue(CountryNormalizer.toIso2List("Atlantis, Shangri-La").isEmpty());
     }
+
+    // ==================== 正文扫描（RSS 新闻源用） ====================
+
+    @Test
+    @DisplayName("从新闻标题里扫出国家：取自真实 gCaptain / Supply Chain Dive 标题")
+    void scanCountries_realHeadlines() {
+        assertEquals(List.of("OM"),
+                CountryNormalizer.scanCountries("Two Tankers Attacked Off Oman, UKMTO Says"));
+        assertEquals(List.of("CN"),
+                CountryNormalizer.scanCountries("US, China extend trade truce by six months as talks continue"));
+        assertEquals(List.of("CN"),
+                CountryNormalizer.scanCountries("Container rates climb as ships reroute around South China Sea"));
+    }
+
+    @Test
+    @DisplayName("中文正文同样能扫：两字国名不被长度规则挡掉")
+    void scanCountries_chineseText() {
+        assertEquals(List.of("CN", "US"),
+                CountryNormalizer.scanCountries("中国就美国加征关税提出交涉"));
+    }
+
+    @Test
+    @DisplayName("长名优先：Nigeria 不能把事件记到 Niger 头上")
+    void scanCountries_longestMatchWins() {
+        assertEquals(List.of("NG"), CountryNormalizer.scanCountries("Nigeria oil exports resume"));
+        assertEquals(List.of("NE"), CountryNormalizer.scanCountries("Niger coup prompts sanctions"));
+    }
+
+    @Test
+    @DisplayName("ISO2/ISO3 码不参与正文扫描：'in the port of' 不能命中印度")
+    void scanCountries_ignoresShortCodes() {
+        assertTrue(CountryNormalizer.scanCountries("Cargo is in the port of Singapore bound for Asia").contains("SG"));
+        assertTrue(CountryNormalizer.scanCountries("in the port of Rotterdam").isEmpty());
+    }
+
+    @Test
+    @DisplayName("空值与无国家文本返回空集合，命中数量有上限")
+    void scanCountries_edgeCases() {
+        assertTrue(CountryNormalizer.scanCountries(null).isEmpty());
+        assertTrue(CountryNormalizer.scanCountries("   ").isEmpty());
+        assertTrue(CountryNormalizer.scanCountries("Freight rates fall again").isEmpty());
+        // 单条文本最多 5 个国家，避免一句长摘要把地图刷花
+        List<String> many = CountryNormalizer.scanCountries(
+                "China, Japan, Germany, France, Brazil, India, Canada and Mexico all affected");
+        assertTrue(many.size() <= 5, "命中数量必须收敛，实际取到：" + many);
+    }
+
+    @Test
+    @DisplayName("同一国家的多个写法只保留第一个，不同国家全部保留")
+    void dedupeByCountry_keepsOnePerCountry() {
+        // "US" / "United States" / "USA" 归一后都是 US → 只留第一个
+        assertEquals(List.of("US"),
+                CountryNormalizer.dedupeByCountry(List.of("US", "United States", "USA")));
+        // 不同国家不能误删
+        assertEquals(List.of("CN", "United States", "Japan"),
+                CountryNormalizer.dedupeByCountry(List.of("CN", "United States", "Japan")));
+        // 单元素 / null / 空列表原样返回
+        assertEquals(List.of("CN"), CountryNormalizer.dedupeByCountry(List.of("CN")));
+        assertNull(CountryNormalizer.dedupeByCountry(null));
+        assertTrue(CountryNormalizer.dedupeByCountry(List.of()).isEmpty());
+        // 识别不了的标签按原文小写去重，同一段自由文本不重复入库
+        assertEquals(List.of("Atlantis"),
+                CountryNormalizer.dedupeByCountry(List.of("Atlantis", "atlantis")));
+    }
 }

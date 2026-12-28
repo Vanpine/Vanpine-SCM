@@ -4,6 +4,7 @@ import cn.greensmartplanet.gsc.api.supplier.ProfileClient;
 import cn.greensmartplanet.gsc.api.supplier.dto.ProfileInfoDTO;
 import cn.greensmartplanet.gsc.api.trade.ContractClient;
 import cn.greensmartplanet.gsc.api.trade.dto.ContractInfoDTO;
+import cn.greensmartplanet.gsc.common.constant.SystemConstants;
 import cn.greensmartplanet.gsc.common.enums.ContractStatus;
 import cn.greensmartplanet.gsc.common.exception.BizException;
 import cn.greensmartplanet.gsc.common.exception.ErrorCode;
@@ -26,11 +27,15 @@ import cn.greensmartplanet.gsc.delivery.support.DeliveryNoGenerator;
 import cn.greensmartplanet.gsc.delivery.support.DeliveryTraceSupport;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.time.Duration;
 import java.time.LocalDateTime;
 
 /**
@@ -46,6 +51,22 @@ import java.time.LocalDateTime;
 @Service
 @RequiredArgsConstructor
 public class DeliveryLifecycleServiceImpl implements DeliveryLifecycleService {
+
+    /** 批次号分配锁 key 前缀：同一合同的建单/拆批串行执行 */
+    private static final String BATCH_NO_LOCK_PREFIX = "delivery:batch-no:lock:";
+    /** 抢锁重试间隔（毫秒） */
+    private static final long BATCH_NO_LOCK_RETRY_MILLIS = 50L;
+    /**
+     * 用户操作路径的等锁预算：约 1 秒。
+     * 供应商在页面上等着，等太久不如直接提示"稍后重试"。
+     */
+    private static final int BATCH_NO_LOCK_RETRY_USER = 20;
+    /**
+     * MQ 消费路径的等锁预算：约 2 秒。
+     * 合同签署后自动建首批没有用户在等，但**不能因为一次锁竞争就把消息打进死信** ——
+     * 消费端重试 3 次后进 DLQ，该合同就永远没有首批交付单。2 秒足够吸收正常竞争。
+     */
+    private static final int BATCH_NO_LOCK_RETRY_MQ = 40;
 
     private final DeliveryMapper deliveryMapper;
     // ⚠️ 迁移期桥接：contract_batch_plan 表归属交易域，3 条跨域 JOIN SQL（排期/可建合同/未发批次计数）
@@ -63,6 +84,8 @@ public class DeliveryLifecycleServiceImpl implements DeliveryLifecycleService {
     private final DeliveryTraceSupport traceSupport;
     // 交付终态评估（违约金/合同完成/履约表现）
     private final DeliveryAssessmentService assessmentService;
+    // 批次号分配锁：同一合同的「查最大批次号 + 建单」必须串行（见 lockContractBatch）
+    private final StringRedisTemplate stringRedisTemplate;
 
     /** 供应商发货：校验数量、按需拆批、记录物流信息与轨迹，通知采购方 */
     @Override
@@ -269,6 +292,9 @@ public class DeliveryLifecycleServiceImpl implements DeliveryLifecycleService {
         if (contract == null || !ContractStatus.SIGNED.getCode().equals(contract.getStatus())) {
             return;
         }
+        // 判重与插入必须串行：MQ 重投 / 多实例消费会让两个事务同时判空，各建一条首批。
+        // MQ 路径没有用户在等，等锁预算放宽，避免一次瞬时竞争就把消息打进死信队列。
+        lockContractBatch(contract.getId(), BATCH_NO_LOCK_RETRY_MQ);
         if (deliveryMapper.countByContract(contract.getId()) > 0) {
             return;
         }
@@ -329,6 +355,10 @@ public class DeliveryLifecycleServiceImpl implements DeliveryLifecycleService {
         }
 
         // 2. 算额度：未分配数量 + 待发货批次可让出的数量（源批留 1）
+        //    ⚠️ 锁必须在**第一次查库之前**拿到：锁定后本事务才建立 REPEATABLE READ 读视图，
+        //    否则下面的 sumQuantityByContract 会把快照固定在锁前，后面的 selectMaxBatchNo
+        //    即使加了 FOR UPDATE 也白搭（额度判断本身也会基于旧快照）。
+        lockContractBatch(contract.getId(), BATCH_NO_LOCK_RETRY_USER);
         int qty = dto.getQuantity();
         int allocated = deliveryMapper.sumQuantityByContract(contract.getId());
         int unallocated = contract.getQuantity() != null
@@ -360,7 +390,7 @@ public class DeliveryLifecycleServiceImpl implements DeliveryLifecycleService {
         int allocatedNow = deliveryMapper.sumQuantityByContract(contract.getId());
         BigDecimal amount = calcBatchAmount(contract, allocatedNow, qty);
 
-        // 4. 建单，批次号接在现有批次之后
+        // 4. 建单，批次号接在现有批次之后（锁已在第 2 步之前拿到，这里直接分配）
         int batchNo = deliveryMapper.selectMaxBatchNo(contract.getId()) + 1;
         Delivery d = Delivery.builder()
                 .deliveryNo(deliveryNoGenerator.generate())
@@ -558,6 +588,87 @@ public class DeliveryLifecycleServiceImpl implements DeliveryLifecycleService {
     // ==================== 私有工具 ====================
 
     /**
+     * 抢占「合同批次号分配锁」，保证同一合同同时只有一个请求在建批次
+     * <p>
+     * 三处「先查后写」在并发下都会出错：合同签署自动建首批（判重后插入）、手动建单与拆批
+     * （{@code selectMaxBatchNo + 1}）。多实例部署、MQ 重投、用户连点都会触发 ——
+     * 两个请求读到同样的计数/最大号，就建出两个一模一样的批次。
+     * <p>
+     * ⚠️ 锁只是「减少竞争」，不是唯一防线：批次号读取必须用加锁读（见 selectMaxBatchNo 的
+     * FOR UPDATE）才能绕开 REPEATABLE READ 的旧快照，两者缺一不可。
+     * <p>
+     * ⚠️ 锁必须持有到事务提交之后才释放：若方法返回时就释放，另一个请求在第一个事务
+     * 提交前查 max(batch_no) 依然看不到新批次，照样撞号。所以释放动作挂在事务完成回调里。
+     * <p>
+     * ⚠️ 不能靠唯一索引兜底：残次品补发会**故意**复用原批批次号
+     * （partialReject 里「复用原批批次号，不占用新批次号」），
+     * (contract_id, batch_no) 上加唯一约束会把补发路径直接挡死。
+     * <p>
+     * Redis 不可用时直接失败：生成交付单编号本来就依赖 Redis 自增序列
+     * （{@link DeliveryNoGenerator}），这里不额外引入可用性风险。
+     *
+     * @param contractId   合同 ID
+     * @param retryTimes   等锁重试次数（用户路径用 {@link #BATCH_NO_LOCK_RETRY_USER}，
+     *                     MQ 路径用 {@link #BATCH_NO_LOCK_RETRY_MQ}）
+     * @throws BizException 等不到锁（同合同并发建批）时抛出，让调用方稍后重试
+     */
+    private void lockContractBatch(Long contractId, int retryTimes) {
+        String key = BATCH_NO_LOCK_PREFIX + contractId;
+        // 1. 限量重试抢锁：持锁方只做一次查询 + 一次插入，几十毫秒内必然释放
+        for (int i = 0; i < retryTimes; i++) {
+            Boolean locked = stringRedisTemplate.opsForValue().setIfAbsent(
+                    key, "1", Duration.ofSeconds(SystemConstants.DELIVERY_BATCH_NO_LOCK_TTL));
+            if (Boolean.TRUE.equals(locked)) {
+                // 2. 抢到了：登记事务完成后释放（提交或回滚都要放，否则该合同会卡到 TTL 过期）
+                releaseContractBatchAfterTransaction(key);
+                return;
+            }
+            // 3. 没抢到：等待后重试；最后一次不再白睡
+            if (i < retryTimes - 1 && !sleepBeforeRetry()) {
+                break;
+            }
+        }
+        log.warn("交付批次号分配锁被占用，放弃本次建批: contractId={}, retryTimes={}", contractId, retryTimes);
+        throw new BizException(ErrorCode.DELIVERY_BATCH_BUSY);
+    }
+
+    /** 抢锁失败后短暂等待；线程被中断时放弃重试并恢复中断标记 */
+    private static boolean sleepBeforeRetry() {
+        try {
+            Thread.sleep(BATCH_NO_LOCK_RETRY_MILLIS);
+            return true;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return false;
+        }
+    }
+
+    /**
+     * 事务完成后释放批次号锁；无事务上下文时立即释放（防御，正常调用链均为 @Transactional）
+     */
+    private void releaseContractBatchAfterTransaction(String key) {
+        if (!TransactionSynchronizationManager.isSynchronizationActive()) {
+            deleteLockQuietly(key);
+            return;
+        }
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCompletion(int status) {
+                deleteLockQuietly(key);
+            }
+        });
+    }
+
+    /** 删锁；失败只记日志，TTL 到点自动过期 */
+    private void deleteLockQuietly(String key) {
+        try {
+            stringRedisTemplate.delete(key);
+        } catch (Exception e) {
+            log.warn("交付批次号分配锁释放失败（TTL 到期自动过期）: key={}, cause={}", key, e.getMessage());
+        }
+    }
+
+    /**
      * 拆分批次：本批收窄为实发数量，剩余数量与金额转入新建的下一批
      * <p>
      * 金额按本批单价分摊，新批取「原金额 - 本批金额」的减法结果而非各自四舍五入，
@@ -578,7 +689,10 @@ public class DeliveryLifecycleServiceImpl implements DeliveryLifecycleService {
         deliveryMapper.shrinkBatch(d.getId(), shipQty, currAmount, userId);
 
         // 3. 新建下一批承接剩余数量，状态回到待发货
+        //    这里锁是在事务中段才拿的（前面的 selectById 已固定读视图），所以真正保证
+        //    批次号不重复的是下面 selectMaxBatchNo 的 FOR UPDATE（当前读），锁只负责减少竞争。
         int remainQty = batchQty - shipQty;
+        lockContractBatch(d.getContractId(), BATCH_NO_LOCK_RETRY_USER);
         int nextBatchNo = deliveryMapper.selectMaxBatchNo(d.getContractId()) + 1;
         Delivery next = Delivery.builder()
                 .deliveryNo(deliveryNoGenerator.generate())

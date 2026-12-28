@@ -1,5 +1,6 @@
 package cn.greensmartplanet.gsc.risk.config;
 
+import cn.greensmartplanet.gsc.risk.enums.RiskEventType;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.context.properties.bind.Bindable;
@@ -29,7 +30,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class RiskIntelPropertiesBindingTest {
 
     @Test
-    @DisplayName("application.yml 能完整绑定：六个源地址齐全、限频 ≥ 5 秒")
+    @DisplayName("application.yml 能完整绑定：各源地址齐全、限频 ≥ 5 秒")
     void bindShippedYaml() throws Exception {
         RiskIntelProperties properties = bindApplicationYml();
 
@@ -38,39 +39,40 @@ class RiskIntelPropertiesBindingTest {
         assertEquals("https://www.gdacs.org/xml/rss.xml", sources.getGdacs().getUrl());
         assertEquals("https://www.federalregister.gov/api/v1/documents.json",
                 sources.getFederalRegister().getUrl());
-        assertEquals("https://sanctionslistservice.ofac.treas.gov/api/PublicationPreview/exports/SDN.CSV",
-                sources.getOfac().getUrl());
-        assertEquals("https://data.opensanctions.org/datasets/latest/sanctions/index.json",
-                sources.getOpensanctions().getIndexUrl());
-        assertEquals("https://scsanctions.un.org/resources/xml/en/consolidated.xml", sources.getUn().getUrl());
 
-        // 限频必须真实生效：GDELT 5 秒，其余源不少于 5 秒
-        assertEquals(5_000L, sources.getGdelt().getMinIntervalMillis());
+        // 限频必须真实生效：所有源不少于 5 秒；GDELT 放宽到 15 秒且单轮只打一次
+        // （实测该源有未公开的按 IP 请求配额，重试只会更快耗尽它）
+        assertEquals(15_000L, sources.getGdelt().getMinIntervalMillis());
+        assertEquals(1, sources.getGdelt().getMaxAttempts());
         assertTrue(sources.getGdacs().getMinIntervalMillis() >= 5_000L);
         assertTrue(sources.getFederalRegister().getMinIntervalMillis() >= 5_000L);
-        assertTrue(sources.getOfac().getMinIntervalMillis() >= 5_000L);
-        assertTrue(sources.getOpensanctions().getMinIntervalMillis() >= 5_000L);
-        assertTrue(sources.getUn().getMinIntervalMillis() >= 5_000L);
 
         // 所有源默认启用
         assertTrue(sources.getGdelt().isEnabled());
         assertTrue(sources.getGdacs().isEnabled());
         assertTrue(sources.getFederalRegister().isEnabled());
-        assertTrue(sources.getOfac().isEnabled());
-        assertTrue(sources.getOpensanctions().isEnabled());
-        assertTrue(sources.getUn().isEnabled());
 
         // 联邦公报：机构与类型列表不能为空，否则查回来的全是无关文件
         assertFalse(sources.getFederalRegister().getAgencies().isEmpty());
         assertFalse(sources.getFederalRegister().getTypes().isEmpty());
         assertFalse(sources.getGdelt().getQuery().isBlank());
 
+        // RSS 新闻源：code/url 必须齐全（缺失会导致采集器注册失败或打空地址），
+        // 兜底类型必须中性 —— 设成具体类型会把所有未识别新闻都打成那个类型
+        assertFalse(sources.getNewsFeeds().isEmpty(), "news-feeds 不能为空，否则没有新闻来源");
+        sources.getNewsFeeds().forEach(feed -> {
+            assertFalse(feed.getCode() == null || feed.getCode().isBlank(), "RSS 源必须有 code");
+            assertTrue(feed.getUrl() != null && feed.getUrl().startsWith("https://"),
+                    "RSS 源地址必须是 https：" + feed.getCode());
+            assertTrue(feed.getMinIntervalMillis() >= 5_000L, "RSS 源限频不能低于 5 秒");
+            assertEquals(RiskEventType.OTHER, feed.getFallbackType(),
+                    "兜底类型必须中性，否则未识别新闻会被整体误分类：" + feed.getCode());
+        });
+
         // 去重与重试参数
         assertEquals(24, properties.getDedup().getWindowHours());
         assertEquals(5, properties.getDedup().getSimhashHammingDistance());
         assertEquals(3, properties.getHttp().getMaxAttempts());
-        assertTrue(properties.getHttp().getBulkReadTimeoutMillis()
-                > properties.getHttp().getReadTimeoutMillis(), "全量名单下载必须有更长读超时");
     }
 
     private RiskIntelProperties bindApplicationYml() throws Exception {

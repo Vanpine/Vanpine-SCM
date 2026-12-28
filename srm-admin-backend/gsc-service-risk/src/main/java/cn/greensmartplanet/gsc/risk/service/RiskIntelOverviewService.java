@@ -4,6 +4,7 @@ import cn.greensmartplanet.gsc.api.risk.dto.RiskIntelCountryRiskDTO;
 import cn.greensmartplanet.gsc.api.risk.dto.RiskIntelEventBriefDTO;
 import cn.greensmartplanet.gsc.api.risk.dto.RiskIntelOverviewDTO;
 import cn.greensmartplanet.gsc.api.risk.dto.RiskIntelTypeCountDTO;
+import cn.greensmartplanet.gsc.common.constant.SystemConstants;
 import cn.greensmartplanet.gsc.risk.mapper.RiskIntelEventMapper;
 import cn.greensmartplanet.gsc.risk.projection.CountryRiskRow;
 import cn.greensmartplanet.gsc.risk.projection.LatestEventRow;
@@ -12,8 +13,10 @@ import cn.greensmartplanet.gsc.risk.support.JsonValues;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.stereotype.Service;
 
+import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.Comparator;
@@ -54,6 +57,13 @@ public class RiskIntelOverviewService {
 
     private final RiskIntelEventMapper eventMapper;
     private final ObjectMapper objectMapper;
+    /**
+     * 概览缓存（Redis，多实例共享）。
+     * <p>
+     * 不用进程内 Map：多实例部署时各实例各存一份、过期时刻也不一致，
+     * 同一次轮询可能返回不同数字（CLAUDE.md §7.2.2）。
+     */
+    private final RedisTemplate<String, Object> redisTemplate;
 
     /**
      * 工作台概览
@@ -65,6 +75,28 @@ public class RiskIntelOverviewService {
         int windowHours = normalizeWindowHours(hours);
         int latestLimit = normalizeTop(top);
 
+        // 0. 先看缓存：这份数据不含租户维度（所有用户看到的一样），采集源最快 15 分钟才更新，
+        //    不缓存的话每个用户每 60 秒都会把 6 条聚合查询重算一遍。
+        String cacheKey = SystemConstants.RISK_INTEL_OVERVIEW_CACHE_PREFIX + windowHours + ":" + latestLimit;
+        RiskIntelOverviewDTO cached = readCache(cacheKey);
+        if (cached != null) {
+            return cached;
+        }
+
+        // 1. 缓存未命中 → 回源数据库
+        RiskIntelOverviewDTO overview = loadOverview(windowHours, latestLimit);
+        // 2. 写回缓存（失败只记日志，不影响本次返回）
+        writeCache(cacheKey, overview);
+        return overview;
+    }
+
+    /**
+     * 回源计算工作台概览（KPI + 地图 + 类型分布 + 最新事件）
+     *
+     * @param windowHours 已收敛过的窗口小时
+     * @param latestLimit 已收敛过的事件条数
+     */
+    private RiskIntelOverviewDTO loadOverview(int windowHours, int latestLimit) {
         LocalDateTime now = LocalDateTime.now();
         LocalDateTime since = now.minusHours(windowHours);
 
@@ -83,8 +115,8 @@ public class RiskIntelOverviewService {
                 .map(row -> new RiskIntelTypeCountDTO(row.getEventType(), nvl(row.getEventCount())))
                 .toList();
 
-        // 4. 最新事件：SQL 已按发布时间倒序截断
-        List<RiskIntelEventBriefDTO> latest = eventMapper.selectLatestBrief(latestLimit).stream()
+        // 4. 最新事件：与地图/类型分布同一个窗口（否则空态文案「当前窗口内暂无事件」与数据对不上）
+        List<RiskIntelEventBriefDTO> latest = eventMapper.selectLatestBrief(since, latestLimit).stream()
                 .map(this::toBrief)
                 .toList();
 
@@ -97,6 +129,36 @@ public class RiskIntelOverviewService {
                 .types(types)
                 .latest(latest)
                 .build();
+    }
+
+    /**
+     * 读缓存；未命中、类型不符或 Redis 故障都返回 null 交给回源逻辑处理
+     * <p>
+     * 缓存读取失败绝不阻断业务：这份数据本来就是可以重算的展示数据，
+     * Redis 抖动时宁可慢一点回源，也不能让工作台整个打不开。
+     */
+    private RiskIntelOverviewDTO readCache(String key) {
+        try {
+            Object cached = redisTemplate.opsForValue().get(key);
+            if (cached instanceof RiskIntelOverviewDTO hit) {
+                return hit;
+            }
+            // Jackson 默认类型信息缺失时可能反序列化成 Map，统一转回目标类型
+            return cached == null ? null : objectMapper.convertValue(cached, RiskIntelOverviewDTO.class);
+        } catch (Exception e) {
+            log.warn("[工作台概览] 缓存读取失败，改为回源: key={}, error={}", key, e.getMessage());
+            return null;
+        }
+    }
+
+    /** 写缓存；失败只记日志，不影响本次已经算好的结果 */
+    private void writeCache(String key, RiskIntelOverviewDTO value) {
+        try {
+            redisTemplate.opsForValue().set(key, value,
+                    Duration.ofSeconds(SystemConstants.RISK_INTEL_OVERVIEW_CACHE_TTL));
+        } catch (Exception e) {
+            log.warn("[工作台概览] 缓存写入失败（不影响本次返回）: key={}, error={}", key, e.getMessage());
+        }
     }
 
     /**

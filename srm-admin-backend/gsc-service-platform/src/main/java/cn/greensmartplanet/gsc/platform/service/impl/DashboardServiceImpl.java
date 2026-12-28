@@ -6,11 +6,13 @@ import cn.greensmartplanet.gsc.api.risk.RiskIntelClient;
 import cn.greensmartplanet.gsc.api.risk.dto.RiskIntelOverviewDTO;
 import cn.greensmartplanet.gsc.api.trade.TradeStatsClient;
 import cn.greensmartplanet.gsc.api.trade.dto.TradeStatsDTO;
+import cn.greensmartplanet.gsc.common.constant.SystemConstants;
 import cn.greensmartplanet.gsc.platform.entity.Notification;
 import cn.greensmartplanet.gsc.platform.mapper.DashboardStatsMapper;
 import cn.greensmartplanet.gsc.platform.mapper.NotificationMapper;
 import cn.greensmartplanet.gsc.platform.service.DashboardService;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
 import java.time.format.DateTimeFormatter;
@@ -19,6 +21,7 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Supplier;
 
 /**
  * 工作台统计实现 — 待办驱动（阶段 8.1 Dashboard BFF）
@@ -33,6 +36,7 @@ import java.util.Map;
  *
  * @author gsc
  */
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class DashboardServiceImpl implements DashboardService {
@@ -55,18 +59,24 @@ public class DashboardServiceImpl implements DashboardService {
 
     /** 工作台聚合：按角色分发 stats/todos/近期动态，双身份合并采购+供应两组指标 */
     @Override
-    public Map<String, Object> getDashboard(Long tenantId, String role, Integer riskHours) {
+    public Map<String, Object> getDashboard(Long tenantId, List<String> roles, Integer riskHours) {
+        // 0. 视角由登录态角色推导：早期版本直接信任前端传的 role 参数，
+        //    任意登录用户改一个 query 参数就能拿到超管视角（全平台租户数/合同总数）
+        String role = resolveRole(roles);
+
         // 1. 面板容器：stats 指标卡 + todos 待办项，按角色填充
         List<Map<String, Object>> stats = new ArrayList<>();
         List<Map<String, Object>> todos = new ArrayList<>();
 
         // 2. 角色分发：双身份合并两组指标，其余角色各取对应视角
-        switch (role == null ? "" : role) {
+        switch (role) {
             case "SUPER_ADMIN" -> buildSuperAdmin(stats, todos); // 超管：本地租户计数 + Feign 平台合同总数
             case "BUYER", "SUPPLIER", "BOTH" -> {
-                // 2a. Feign 聚合两域统计（降级 0，工作台照常渲染）
-                TradeStatsDTO trade = tradeStatsClient.getDashboardStats(tenantId).getData();
-                DeliveryStatsDTO delivery = deliveryStatsClient.getDashboardStats(tenantId).getData();
+                // 2a. Feign 聚合两域统计（降级为空 DTO = 全 0，工作台照常渲染）
+                TradeStatsDTO trade = safeCall(() -> tradeStatsClient.getDashboardStats(tenantId).getData(),
+                        new TradeStatsDTO(), "交易域统计");
+                DeliveryStatsDTO delivery = safeCall(() -> deliveryStatsClient.getDashboardStats(tenantId).getData(),
+                        new DeliveryStatsDTO(), "交付域统计");
                 if ("BUYER".equals(role)) { // 采购视角：只取采购指标
                     stats.addAll(buyerStats(trade, delivery));
                     todos.addAll(buyerTodos(trade, delivery, ""));
@@ -100,6 +110,43 @@ public class DashboardServiceImpl implements DashboardService {
     }
 
     /**
+     * 由登录用户的角色列表推导工作台视角
+     * <p>
+     * 规则与前端展示的角色标签保持一致，保证「后端算出来的视角」和「页面上显示的身份」不会打架：
+     * 超管 > 双身份（租户管理员 / 采购+供应同时具备）> 采购 > 供应 > 默认空面板。
+     * <p>
+     * 角色来源是 JWT 里已验签的角色声明，不接受任何前端传值 ——
+     * 这是修复「改 query 参数看超管数据」越权问题的关键。
+     *
+     * @param roles 登录用户的角色编码列表，可为 null
+     * @return SUPER_ADMIN / BOTH / BUYER / SUPPLIER / DEFAULT
+     */
+    private String resolveRole(List<String> roles) {
+        // 1. 无角色（含 JWT 未带 roles 声明）→ 默认空面板，由前端静态快捷入口兜底
+        if (roles == null || roles.isEmpty()) {
+            return "DEFAULT";
+        }
+        // 2. 平台超管优先级最高
+        if (roles.contains(SystemConstants.ROLE_SUPER_ADMIN)) {
+            return "SUPER_ADMIN";
+        }
+        // 3. 采购 / 供应身份（含各自的管理员角色）
+        boolean buyer = roles.contains("BUYER") || roles.contains("BUYER_ADMIN");
+        boolean supplier = roles.contains("SUPPLIER") || roles.contains("SUPPLIER_ADMIN");
+        // 4. 租户管理员或同时具备两种身份 → 双身份视图（采购 + 供应两组指标都展示）
+        if (roles.contains(SystemConstants.ROLE_TENANT_ADMIN) || (buyer && supplier)) {
+            return "BOTH";
+        }
+        if (buyer) {
+            return "BUYER";
+        }
+        if (supplier) {
+            return "SUPPLIER";
+        }
+        return "DEFAULT";
+    }
+
+    /**
      * 拉取地缘风险概览（Feign → risk 域）
      * <p>
      * 窗口只认 24 / 168 / 720 三个值，其它按默认 24 处理 —— 收敛放在 risk 域做，
@@ -110,8 +157,8 @@ public class DashboardServiceImpl implements DashboardService {
      */
     private RiskIntelOverviewDTO loadRiskIntel(Integer riskHours) {
         int hours = riskHours == null ? DEFAULT_RISK_HOURS : riskHours;
-        RiskIntelOverviewDTO data = riskIntelClient.getOverview(hours, RISK_LATEST_TOP).getData();
-        return data == null ? RiskIntelOverviewDTO.empty() : data;
+        return safeCall(() -> riskIntelClient.getOverview(hours, RISK_LATEST_TOP).getData(),
+                RiskIntelOverviewDTO.empty(), "风险情报概览");
     }
 
     // ==================== 超管 ====================
@@ -119,7 +166,8 @@ public class DashboardServiceImpl implements DashboardService {
     /** 超管面板：租户总数、待审核入驻、平台合同总数 */
     private void buildSuperAdmin(List<Map<String, Object>> stats, List<Map<String, Object>> todos) {
         // 1. 平台合同总数归交易域：Feign 聚合（tenantId=null 只取平台级总数，降级 0）
-        long contractAll = tradeStatsClient.getDashboardStats(null).getData().getContractAll();
+        long contractAll = safeCall(() -> tradeStatsClient.getDashboardStats(null).getData(),
+                new TradeStatsDTO(), "交易域平台合同总数").getContractAll();
 
         // 2. 指标卡：租户总数 / 待审核入驻 / 平台合同总数
         //    原「今日活跃租户」是硬编码 0 的占位（无埋点数据源），常年显示 0 反而误导，
@@ -217,6 +265,35 @@ public class DashboardServiceImpl implements DashboardService {
     }
 
     // ==================== 组装工具 ====================
+
+    /**
+     * Feign 调用兜底 —— 失败时返回空数据并告警，不让展示性数据拖垮整个工作台
+     * <p>
+     * ⚠️ 为什么需要这一层：项目里的 {@code XxxClientFallbackFactory} 目前**不会生效**。
+     * Spring Cloud OpenFeign 只有在「classpath 里有 CircuitBreaker 实现」且
+     * {@code spring.cloud.openfeign.circuitbreaker.enabled=true} 时才会用
+     * FeignCircuitBreakerTargeter 处理 fallback / fallbackFactory；本项目两者都没有，
+     * 于是走默认 targeter，fallbackFactory 被完全忽略 —— 下游任何一次 503 / 超时
+     * 都会以 FeignException 抛出，把整个工作台打成 500。
+     * <p>
+     * 工作台的统计数字属于展示性数据（CLAUDE.md §8.1 第 6 条），降级为 0 比整页报错有用；
+     * 故障排查靠这条 warn 日志与链路追踪，而不是把异常抛给前端。
+     * 若后续引入了 CircuitBreaker 依赖并开启该开关，这层兜底仍然有效（双重保险）。
+     *
+     * @param call     实际的远程调用
+     * @param fallback 失败（或响应缺 data）时的空数据
+     * @param scene    日志里的场景名
+     */
+    private <T> T safeCall(Supplier<T> call, T fallback, String scene) {
+        try {
+            T value = call.get();
+            // 响应体缺 data 时同样按降级处理，避免调用方 NPE
+            return value == null ? fallback : value;
+        } catch (Exception e) {
+            log.warn("[工作台] {} 聚合失败，降级为空数据：{}", scene, e.getMessage());
+            return fallback;
+        }
+    }
 
     /**
      * @param group 双身份分组名（采购/供应）；单角色传 null，前端不展示分组标题

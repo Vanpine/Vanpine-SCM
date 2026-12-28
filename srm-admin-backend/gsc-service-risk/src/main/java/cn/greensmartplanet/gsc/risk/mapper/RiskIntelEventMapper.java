@@ -4,6 +4,7 @@ import cn.greensmartplanet.gsc.risk.entity.RiskIntelEvent;
 import cn.greensmartplanet.gsc.risk.projection.CountryRiskRow;
 import cn.greensmartplanet.gsc.risk.projection.LatestEventRow;
 import cn.greensmartplanet.gsc.risk.projection.RiskIntelEventRow;
+import cn.greensmartplanet.gsc.risk.projection.SourceCountRow;
 import cn.greensmartplanet.gsc.risk.projection.TypeCountRow;
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import org.apache.ibatis.annotations.Param;
@@ -30,11 +31,18 @@ public interface RiskIntelEventMapper extends BaseMapper<RiskIntelEvent> {
     int insertIgnoreBatch(@Param("list") List<RiskIntelEvent> list);
 
     /**
-     * 取去重窗口内的主事件（SimHash 相似度比较的候选集）
-     * <p>等价 SQL：{@code SELECT id, source_id, dedup_hash, event_type, published_at FROM risk_intel_event
-     * WHERE fetched_at >= ? AND status IN ('RAW','NORMALIZED') AND is_deleted = 0 ORDER BY id DESC LIMIT ?}
+     * 取去重窗口内的候选事件（SimHash 相似度比较用）
+     * <p>等价 SQL：{@code SELECT id, source_id, dedup_hash, ... FROM risk_intel_event
+     * WHERE fetched_at >= ? AND status IN ('RAW','NORMALIZED') AND is_deleted = 0
+     * AND source_id <> ? ORDER BY id DESC LIMIT ?}
+     * <p>⚠️ 必须排除当前源：相似合并只处理「跨源的同一件事」，同源重复已由 external_id 幂等挡掉。
+     *
+     * @param since    窗口起点
+     * @param sourceId 当前采集源 ID（其结果不参与本轮比较）
+     * @param limit    候选上限
      */
     List<RiskIntelEvent> selectRecentForDedup(@Param("since") LocalDateTime since,
+                                              @Param("sourceId") Long sourceId,
                                               @Param("limit") int limit);
 
     /**
@@ -60,6 +68,7 @@ public interface RiskIntelEventMapper extends BaseMapper<RiskIntelEvent> {
      * @param minSeverity    最低严重度过滤，null 表示不过滤
      * @param keyword        标题/摘要模糊匹配，null/空 表示不过滤
      * @param countryAliases 国家原始写法集合（由 ISO2 归一得到），空集合表示不过滤
+     * @param sourceCode     数据源编码过滤（risk_intel_source.source_code），null/空 表示不过滤
      * @param offset         偏移量（由 Service 校验后计算，不为负）
      * @param limit          每页条数（由 Service 校验后传入）
      */
@@ -67,6 +76,7 @@ public interface RiskIntelEventMapper extends BaseMapper<RiskIntelEvent> {
                                                @Param("minSeverity") Integer minSeverity,
                                                @Param("keyword") String keyword,
                                                @Param("countryAliases") List<String> countryAliases,
+                                               @Param("sourceCode") String sourceCode,
                                                @Param("offset") int offset,
                                                @Param("limit") int limit);
 
@@ -76,7 +86,15 @@ public interface RiskIntelEventMapper extends BaseMapper<RiskIntelEvent> {
     long countForAdmin(@Param("eventType") String eventType,
                        @Param("minSeverity") Integer minSeverity,
                        @Param("keyword") String keyword,
-                       @Param("countryAliases") List<String> countryAliases);
+                       @Param("countryAliases") List<String> countryAliases,
+                       @Param("sourceCode") String sourceCode);
+
+    /**
+     * 数据源选项：各情报源及其库内可用事件数
+     * <p>
+     * 供列表页「数据源」下拉。无数据的源（采集失败或尚未产出）也会返回，eventCount = 0。
+     */
+    List<SourceCountRow> selectSourceCounts();
 
     // ==================== 工作台概览（地缘风险指挥中心） ====================
 
@@ -106,8 +124,12 @@ public interface RiskIntelEventMapper extends BaseMapper<RiskIntelEvent> {
     /**
      * 工作台事件流：窗口内最新的事件（按发布时间倒序）
      * <p>索引：{@code idx_published_at} 反向扫描，无 filesort。
+     *
+     * @param since 窗口起点（与地图/类型分布同一个窗口，否则「当前窗口内暂无事件」的空态文案与数据对不上）
+     * @param limit 最多返回条数
      */
-    List<LatestEventRow> selectLatestBrief(@Param("limit") int limit);
+    List<LatestEventRow> selectLatestBrief(@Param("since") LocalDateTime since,
+                                           @Param("limit") int limit);
 
     /**
      * 近 N 小时的高危事件数（工作台 KPI，固定 24h，不随地图窗口变化）

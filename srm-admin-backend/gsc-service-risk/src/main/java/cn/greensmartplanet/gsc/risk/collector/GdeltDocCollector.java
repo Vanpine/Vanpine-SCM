@@ -6,6 +6,7 @@ import cn.greensmartplanet.gsc.risk.support.EventTypeClassifier;
 import cn.greensmartplanet.gsc.risk.support.ExternalIds;
 import cn.greensmartplanet.gsc.risk.support.RiskIntelHttpClient;
 import cn.greensmartplanet.gsc.risk.support.RiskIntelHttpClientFactory;
+import cn.greensmartplanet.gsc.risk.support.SeverityScorer;
 import cn.greensmartplanet.gsc.risk.support.Times;
 import cn.greensmartplanet.gsc.risk.support.Texts;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -21,11 +22,22 @@ import java.util.List;
 /**
  * GDELT 2.0 DOC API 采集器（全球新闻事件，免 key）
  * <p>
- * 该源限流最严（官方要求 1 请求 / 5 秒），三道保护缺一不可：
+ * ⚠️ 实测结论（2026-12-26，一整轮压测后确认）：该源对出口 IP 有一个**未公开的请求配额**，
+ * 按请求数累计；用超之后持续返回 429，静默 6 分钟也不恢复（恢复是小时级的）。
+ * 官方文档写的「1 请求 / 5 秒」并不是真实约束：
+ * <ul>
+ *   <li>调大间隔（6s / 20s / 30s）不能消除 429；</li>
+ *   <li>简化 query（单词、两词 OR、带引号短语、七项 OR）全部出现过 429；</li>
+ *   <li>重试只会**更快耗尽配额**，不会提高成功率。</li>
+ * </ul>
+ * 所以这里的策略是「少打、不重试」：
  * <ol>
- *   <li>限频器强制两次请求（含重试）间隔 ≥ min-interval（默认 5000ms）；</li>
- *   <li>429 走指数退避重试，退避间隔不小于限频间隔；</li>
- *   <li>单轮只发一次请求，调度周期 15 分钟，远大于限频。</li>
+ *   <li>{@code max-attempts} 默认 1 —— 单轮只发一次请求，失败就交给下一个 15 分钟周期；</li>
+ *   <li>单轮失败不影响下一轮：{@code timespan=1d} 保证失败轮的数据窗口会被后续成功轮
+ *       重新覆盖，靠外部 ID（文章 URL）幂等去重，不会丢数据；</li>
+ *   <li>若长期仍是 0 产出，说明该 IP 配额已被限死，需换新闻源，或改走 GDELT 批量导出文件
+ *       {@code data.gdeltproject.org/gdeltv2/*.export.CSV.zip}（实测 200 / 1 秒 / 无配额，
+ *       但导出文件不含新闻标题，事件流会失去可读性）。</li>
  * </ol>
  * 解析字段：external_id=文章 URL（同文章 URL 稳定唯一）、title、url、published_at=seendate、
  * countries=sourcecountry、actors=domain/lang。GDELT artlist 不返回正文，
@@ -50,7 +62,9 @@ public class GdeltDocCollector implements RiskEventCollector {
         this.properties = properties;
         this.objectMapper = objectMapper;
         RiskIntelProperties.Gdelt config = properties.getSources().getGdelt();
-        this.httpClient = httpClientFactory.create(SOURCE_CODE, config.getMinIntervalMillis(), false);
+        // 重试参数走 GDELT 专属配置：它的 429 成簇出现，需把单轮尝试在 15 分钟周期里摊开
+        this.httpClient = httpClientFactory.create(SOURCE_CODE, config.getMinIntervalMillis(),
+                config.getMaxAttempts(), config.getBackoffBaseMillis(), config.getBackoffMaxMillis());
     }
 
     @Override
@@ -173,7 +187,7 @@ public class GdeltDocCollector implements RiskEventCollector {
                 .evidenceQuote(title)
                 .publishedAt(publishedAt)
                 .eventType(type)
-                .severity(severityOf(type))
+                .severity(SeverityScorer.score(type, title))
                 .confidence(new BigDecimal("0.700"))
                 .countries(country == null ? List.of() : List.of(country))
                 .actors(actorList(domain, language))
@@ -195,18 +209,4 @@ public class GdeltDocCollector implements RiskEventCollector {
         return actors;
     }
 
-    /** 类型基线严重度：出口管制/制裁/关税属高优先级，冲突次之，其余中低 */
-    static int severityOf(RiskEventType type) {
-        return switch (type) {
-            case EXPORT_CONTROL -> 75;
-            case SANCTION -> 70;
-            case ROUTE_DISRUPTION -> 70;
-            case TARIFF -> 65;
-            case CONFLICT -> 60;
-            case PORT_CONGESTION -> 55;
-            case POLICY -> 50;
-            case WEATHER -> 45;
-            case OTHER -> 30;
-        };
-    }
 }

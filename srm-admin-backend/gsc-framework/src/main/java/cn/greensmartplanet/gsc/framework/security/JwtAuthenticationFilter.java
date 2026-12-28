@@ -33,11 +33,23 @@ import java.util.stream.Collectors;
  * <p>
  * 微服务拆分：PermissionProvider 改用 ObjectProvider 延迟解析，
  * 无权限实现的服务降级为空权限列表（只认证不授权）。
+ * <p>
+ * 不处理的请求：{@code /internal/**} 由 InternalAuthFilter 的共享密钥鉴权，
+ * 见 {@link #shouldNotFilter(HttpServletRequest)}。
  *
  * @author gsc
  */
 @Slf4j
 public class JwtAuthenticationFilter extends OncePerRequestFilter {
+
+    /** 内部接口前缀：服务间调用专用，鉴权由 InternalAuthFilter 的共享密钥负责 */
+    private static final String INTERNAL_PREFIX = "/internal/";
+
+    /** 例外：该接口无工具令牌时回退登录态，仍需 JWT 认证 */
+    private static final String AI_TOOL_PATH = "/internal/ai/tool";
+
+    /** 白名单读取失败后的重试间隔（毫秒） */
+    private static final long WHITELIST_RETRY_MILLIS = 100;
 
     private final JwtTokenProvider jwtTokenProvider;
     private final RedisTemplate<String, Object> redisTemplate;
@@ -52,6 +64,26 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         this.redisTemplate = redisTemplate;
         this.permissionProvider = permissionProvider;
         this.permissionCache = permissionCache;
+    }
+
+    /**
+     * 跳过内部接口的 JWT 解析
+     * <p>
+     * /internal/** 是服务间 Feign 专用接口（SecurityConfig 里 permitAll），
+     * 真正的边界是三道：安全组 → 网关 InternalBlockWebFilter（一律 403）
+     * → 本服务的 InternalAuthFilter（X-Internal-Secret 常量时间比较）。
+     * 该密钥能调所有 /internal/**，比只代表单个用户的 JWT 更强，
+     * 再跑一遍 JWT 解析（白名单 + 权限缓存两次 Redis 往返）不增加任何安全性。
+     * <p>
+     * 例外 /internal/ai/tool：它在没有工具令牌时会回退登录态，必须保留 JWT 认证。
+     *
+     * @param request 当前请求
+     * @return true 表示本过滤器不处理该请求
+     */
+    @Override
+    protected boolean shouldNotFilter(HttpServletRequest request) {
+        String uri = request.getRequestURI();
+        return uri.startsWith(INTERNAL_PREFIX) && !AI_TOOL_PATH.equals(uri);
     }
 
     @Override
@@ -138,7 +170,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
      */
     private boolean isValidToken(String token, HttpServletResponse response) throws IOException {
         Long userId = jwtTokenProvider.getUserIdFromToken(token);
-        String storedToken = (String) redisTemplate.opsForValue().get("accessToken:" + userId);
+        String storedToken = (String) getWithRetry("accessToken:" + userId);
         if (token.equals(storedToken)) return true;  // Token 有效
         // Token 无效 → 检查是否有踢出原因
         String reason = (String) redisTemplate.opsForValue().get("kickReason:" + userId);
@@ -150,6 +182,34 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             return false;
         }
         return false;  // 普通过期，无特殊原因
+    }
+
+    /**
+     * 读取 Token 白名单，失败重试一次
+     * <p>
+     * 白名单是纯幂等读，跨公网 Redis 偶发命令超时（睡眠唤醒 / NAT 静默回收 TCP 后连接假死）
+     * 时换一次重试即可恢复；不重试的话单次超时直接变成 503，
+     * 用户会看到整页"服务暂时不可用"。
+     * <p>
+     * 重试仍失败则原样抛出，由 doFilterInternal 统一转成 503（不放行）。
+     *
+     * @param key 白名单 key
+     * @return 白名单中保存的 Token，不存在为 null
+     */
+    private Object getWithRetry(String key) {
+        try {
+            return redisTemplate.opsForValue().get(key);
+        } catch (DataAccessException e) {
+            log.warn("白名单读取失败，{}ms 后重试一次: key={}, cause={}", WHITELIST_RETRY_MILLIS, key, e.getMessage());
+            try {
+                Thread.sleep(WHITELIST_RETRY_MILLIS);
+            } catch (InterruptedException ie) {
+                // 线程被中断（如服务关闭）：恢复中断标记并放弃重试
+                Thread.currentThread().interrupt();
+                throw e;
+            }
+            return redisTemplate.opsForValue().get(key);
+        }
     }
 
     /**

@@ -2,14 +2,19 @@ package cn.greensmartplanet.gsc.risk.service;
 
 import cn.greensmartplanet.gsc.risk.collector.CollectorBatch;
 import cn.greensmartplanet.gsc.risk.collector.RiskEventCollector;
+import cn.greensmartplanet.gsc.risk.collector.RssNewsCollector;
+import cn.greensmartplanet.gsc.risk.config.RiskIntelProperties;
+import cn.greensmartplanet.gsc.risk.config.RiskIntelProperties.RssFeed;
 import cn.greensmartplanet.gsc.risk.entity.RiskIntelSource;
 import cn.greensmartplanet.gsc.risk.ingest.IngestSummary;
 import cn.greensmartplanet.gsc.risk.ingest.RiskIntelIngestService;
+import cn.greensmartplanet.gsc.risk.support.RiskIntelHttpClientFactory;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -40,15 +45,28 @@ public class RiskIntelCollectService {
     private final StringRedisTemplate stringRedisTemplate;
 
     public RiskIntelCollectService(List<RiskEventCollector> collectors,
+                                   RiskIntelProperties properties,
+                                   RiskIntelHttpClientFactory httpClientFactory,
                                    RiskIntelSourceService sourceService,
                                    RiskIntelIngestService ingestService,
                                    StringRedisTemplate stringRedisTemplate) {
         this.sourceService = sourceService;
         this.ingestService = ingestService;
         this.stringRedisTemplate = stringRedisTemplate;
+
+        // Spring 采集器 + 配置驱动的 RSS 新闻采集器。
+        // RSS 源之所以在这里批量装配而不是各写一个 @Component：它们逻辑完全相同，
+        // 只有 URL 与兜底事件类型不同，按 YAML 的 news-feeds 列表产出即可 ——
+        // 以后加一家媒体只是加一段配置，不用改代码。
+        List<RiskEventCollector> all = new ArrayList<>(collectors);
+        properties.getSources().getNewsFeeds().stream()
+                .filter(RssFeed::isEnabled)
+                .forEach(feed -> all.add(new RssNewsCollector(feed,
+                        httpClientFactory.create(feed.getCode(), feed.getMinIntervalMillis()))));
+
         // sourceCode -> 采集器（重复编码属于装配错误，启动期直接暴露）
-        Map<String, RiskEventCollector> map = new HashMap<>(collectors.size());
-        for (RiskEventCollector collector : collectors) {
+        Map<String, RiskEventCollector> map = new HashMap<>(all.size());
+        for (RiskEventCollector collector : all) {
             RiskEventCollector previous = map.put(collector.sourceCode(), collector);
             if (previous != null) {
                 throw new IllegalStateException("采集器源编码重复：" + collector.sourceCode());
@@ -92,8 +110,8 @@ public class RiskIntelCollectService {
             IngestSummary summary = ingestService.ingest(source, batch.events());
 
             // 5. 回写成功状态与游标。
-            //    ⚠️ 被单轮上限截断时不能推进游标：否则下一轮会跳过剩余增量（OpenSanctions 按版本
-            //    跳过下载、Federal Register 按日期下界查询，都会永久漏数据）。保留旧游标等下一轮补齐。
+            //    ⚠️ 被单轮上限截断时不能推进游标：否则下一轮会跳过剩余增量
+            //    （Federal Register 按日期下界查询，会永久漏数据）。保留旧游标等下一轮补齐。
             String nextCursor = batch.truncated() ? source.getLastCursor() : batch.cursor();
             sourceService.markSuccess(source, nextCursor);
 
@@ -118,7 +136,7 @@ public class RiskIntelCollectService {
     /**
      * 手动触发：逐个已装配的源执行一轮采集
      * <p>
-     * 供超管「立即采集」按钮使用。调用方必须异步化——全量名单源单轮可能耗时数分钟，
+     * 供超管「立即采集」按钮使用。调用方必须异步化 —— 多个源顺序采一轮可能耗时数十秒，
      * 同步执行会打穿网关 response-timeout。本方法自身仍是同步阻塞的。
      * <p>
      * 多实例安全：每个源在 {@link #collect} 内部各抢一把 Redis 锁，别的实例正在跑的源会被跳过，

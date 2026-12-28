@@ -4,6 +4,7 @@ import cn.greensmartplanet.gsc.api.trade.dto.TradeStatsDTO;
 import cn.greensmartplanet.gsc.common.enums.ContractStatus;
 import cn.greensmartplanet.gsc.trade.enums.InquiryStatus;
 import cn.greensmartplanet.gsc.trade.mapper.TradeStatsMapper;
+import cn.greensmartplanet.gsc.trade.projection.TradeDashboardStatsRow;
 import cn.greensmartplanet.gsc.trade.service.TradeStatsService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -44,20 +45,26 @@ public class TradeStatsServiceImpl implements TradeStatsService {
                     .build();
         }
 
-        // 2. 采购/供应视角：一次查齐 10 项计数，BFF 按角色取用对应字段
+        // 2. 采购/供应视角：一次往返查齐 10 项计数，BFF 按角色取用对应字段。
+        //    原来是 10 次独立查询，跨地域连库时每次往返 37ms，光本域就要 370ms。
+        TradeDashboardStatsRow row = statsMapper.selectDashboardStats(
+                tenantId, INQUIRY_ACTIVE, INQUIRY_QUOTING,
+                CONTRACT_ACTIVE, CONTRACT_PENDING_SUPPLIER, CONTRACT_PENDING_CONFIRM);
+
+        // 3. 投影行 → 跨服务契约 DTO（字段一一对应，不做任何加工，保证数字口径不变）
         return TradeStatsDTO.builder()
-                // 2a. 采购方：进行中/待比价询盘 + 进行中/待确认/待盖章合同
-                .inquiryActive(statsMapper.countInquiryByBuyer(tenantId, INQUIRY_ACTIVE))
-                .inquiryQuoting(statsMapper.countInquiryByBuyer(tenantId, INQUIRY_QUOTING))
-                .contractActiveBuyer(statsMapper.countContractByBuyer(tenantId, CONTRACT_ACTIVE))
-                .contractPendingSupplierBuyer(statsMapper.countContractByBuyer(tenantId, CONTRACT_PENDING_SUPPLIER))
-                .contractPendingConfirmBuyer(statsMapper.countContractByBuyer(tenantId, CONTRACT_PENDING_CONFIRM))
-                // 2b. 供应方：进行中/待确认/待盖章合同 + 待报价 + 已中标
-                .contractActiveSupplier(statsMapper.countContractBySupplier(tenantId, CONTRACT_ACTIVE))
-                .contractPendingSupplierSupplier(statsMapper.countContractBySupplier(tenantId, CONTRACT_PENDING_SUPPLIER))
-                .contractPendingConfirmSupplier(statsMapper.countContractBySupplier(tenantId, CONTRACT_PENDING_CONFIRM))
-                .pendingQuote(statsMapper.countPendingQuote(tenantId))
-                .awardBySupplier(statsMapper.countAwardBySupplier(tenantId))
+                // 3a. 采购方：进行中/待比价询盘 + 进行中/待确认/待盖章合同
+                .inquiryActive(row.getInquiryActive())
+                .inquiryQuoting(row.getInquiryQuoting())
+                .contractActiveBuyer(row.getContractActiveBuyer())
+                .contractPendingSupplierBuyer(row.getContractPendingSupplierBuyer())
+                .contractPendingConfirmBuyer(row.getContractPendingConfirmBuyer())
+                // 3b. 供应方：进行中/待确认/待盖章合同 + 待报价 + 已中标
+                .contractActiveSupplier(row.getContractActiveSupplier())
+                .contractPendingSupplierSupplier(row.getContractPendingSupplierSupplier())
+                .contractPendingConfirmSupplier(row.getContractPendingConfirmSupplier())
+                .pendingQuote(row.getPendingQuote())
+                .awardBySupplier(row.getAwardBySupplier())
                 .build();
     }
 }

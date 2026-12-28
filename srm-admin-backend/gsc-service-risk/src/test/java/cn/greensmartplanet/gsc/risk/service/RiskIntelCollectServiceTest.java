@@ -3,9 +3,11 @@ package cn.greensmartplanet.gsc.risk.service;
 import cn.greensmartplanet.gsc.risk.collector.CollectedEvent;
 import cn.greensmartplanet.gsc.risk.collector.CollectorBatch;
 import cn.greensmartplanet.gsc.risk.collector.RiskEventCollector;
+import cn.greensmartplanet.gsc.risk.config.RiskIntelProperties;
 import cn.greensmartplanet.gsc.risk.entity.RiskIntelSource;
 import cn.greensmartplanet.gsc.risk.ingest.IngestSummary;
 import cn.greensmartplanet.gsc.risk.ingest.RiskIntelIngestService;
+import cn.greensmartplanet.gsc.risk.support.RiskIntelHttpClientFactory;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -43,16 +45,22 @@ class RiskIntelCollectServiceTest {
     private RiskIntelSourceService sourceService;
     @Mock
     private RiskIntelIngestService ingestService;
+    @Mock
+    private RiskIntelProperties properties;
+    @Mock
+    private RiskIntelHttpClientFactory httpClientFactory;
 
     private RiskEventCollector collector;
     private RiskIntelCollectService collectService;
 
     @BeforeEach
     void setUp() {
+        // 构造器会遍历 news-feeds 装配 RSS 采集器，这里给一个空列表避免 NPE
+        when(properties.getSources()).thenReturn(new RiskIntelProperties.Sources());
         collector = mock(RiskEventCollector.class);
         when(collector.sourceCode()).thenReturn("gdelt");
         collectService = new RiskIntelCollectService(
-                List.of(collector), sourceService, ingestService, stringRedisTemplate);
+                List.of(collector), properties, httpClientFactory, sourceService, ingestService, stringRedisTemplate);
     }
 
     @Test
@@ -145,7 +153,7 @@ class RiskIntelCollectServiceTest {
 
         org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class,
                 () -> new RiskIntelCollectService(List.of(collector, duplicate),
-                        sourceService, ingestService, stringRedisTemplate));
+                        properties, httpClientFactory, sourceService, ingestService, stringRedisTemplate));
     }
 
     @Test

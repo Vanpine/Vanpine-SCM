@@ -10,6 +10,7 @@ import cn.greensmartplanet.gsc.risk.enums.RiskSourceType;
 import cn.greensmartplanet.gsc.risk.ingest.IngestSummary;
 import cn.greensmartplanet.gsc.risk.ingest.RiskIntelIngestService;
 import cn.greensmartplanet.gsc.risk.mapper.RiskIntelEventMapper;
+import cn.greensmartplanet.gsc.risk.support.CountryNormalizer;
 import cn.greensmartplanet.gsc.risk.support.ExternalIds;
 import cn.greensmartplanet.gsc.risk.support.JsonValues;
 import cn.greensmartplanet.gsc.risk.support.SimHash;
@@ -83,14 +84,19 @@ public class RiskIntelIngestServiceImpl implements RiskIntelIngestService {
             return new IngestSummary(events.size(), invalid, 0, 0, 0);
         }
 
-        // 2. 取 24 小时窗口内的主事件建索引（一次查询，避免逐条查库）
-        //    制裁名单类源（source_type=SANCTION）不做相似合并：名单条目是「已核实的登记项」，
-        //    以 ent_num/DATAID 为主键，按名称相似合并会把两条不同的被制裁主体错误地并成一条。
+        // 2. 取 24 小时窗口内的**其它源**事件建索引（一次查询，避免逐条查库）
+        //    相似合并只处理「同一件事被不同源重复报道」，所以候选集排除当前源：
+        //    同源内的真重复已由唯一键 uk_source_external 幂等挡掉，把同源条目也放进比较，
+        //    会把措辞相似但彼此无关的条目错误归并 —— 实测 Federal Register 101 条里 82 条被误合并
+        //    （「NYSE National / NYSE Arca / Nasdaq PHLX」是不同交易所的不同文件，
+        //    只因「Self-Regulatory Organizations; …; Notice of Filing」这段样板前缀相似）。
+        //    制裁名单类源（source_type=SANCTION）依旧整体跳过：名单条目是「已核实的登记项」，
+        //    按名称相似合并会把两条不同的被制裁主体并成一条。
         boolean mergeSimilar = !RiskSourceType.SANCTION.name().equals(source.getSourceType());
         int windowHours = Math.max(properties.getDedup().getWindowHours(), 1);
         int candidateLimit = Math.max(properties.getDedup().getCandidateLimit(), 1);
         List<RiskIntelEvent> recent = mergeSimilar
-                ? eventMapper.selectRecentForDedup(fetchedAt.minusHours(windowHours), candidateLimit)
+                ? eventMapper.selectRecentForDedup(fetchedAt.minusHours(windowHours), source.getId(), candidateLimit)
                 : List.of();
         SimilarHashIndex index = new SimilarHashIndex(properties.getDedup().getSimhashHammingDistance());
         for (RiskIntelEvent event : recent) {
@@ -100,7 +106,8 @@ public class RiskIntelIngestServiceImpl implements RiskIntelIngestService {
             }
         }
 
-        // 3. 逐条判重：命中窗口内主事件 → MERGED；未命中 → 主事件，进索引供同轮后续比较
+        // 3. 逐条判重：命中**其它源**的主事件 → MERGED；未命中直接作为新事件落库。
+        //    本轮草稿不写回索引：它们与当前源同源，按上面的规则本就不该互相比较。
         int merged = 0;
         for (RiskIntelEvent draft : drafts) {
             long hash = parseHash(draft.getDedupHash());
@@ -112,8 +119,6 @@ public class RiskIntelIngestServiceImpl implements RiskIntelIngestService {
                 draft.setStatus(RiskEventStatus.MERGED.name());
                 draft.setMergedIntoId(primary);
                 merged++;
-            } else {
-                index.add(draft.getId(), hash);
             }
         }
 
@@ -171,7 +176,9 @@ public class RiskIntelIngestServiceImpl implements RiskIntelIngestService {
                 .eventType(eventType.name())
                 .severity(clampSeverity(collected.getSeverity()))
                 .confidence(clampConfidence(collected.getConfidence()))
-                .countries(JsonValues.toArray(objectMapper, collected.getCountries()))
+                // 同一国家的多个写法（"US" + "United States"）只留一个：
+                // 否则地图统计按原始标签分组时会把同一个事件计两次
+                .countries(JsonValues.toArray(objectMapper, CountryNormalizer.dedupeByCountry(collected.getCountries())))
                 .actors(JsonValues.toArray(objectMapper, collected.getActors()))
                 .hsCodes(JsonValues.toArray(objectMapper, collected.getHsCodes()))
                 .routes(JsonValues.toArray(objectMapper, collected.getRoutes()))

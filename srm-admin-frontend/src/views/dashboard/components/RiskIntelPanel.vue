@@ -44,8 +44,8 @@
         </div>
         <div class="legend">
           <span class="legend-title">最高严重度</span>
-          <span v-for="band in SEVERITY_LEGEND" :key="band.label" class="legend-item">
-            <i :style="{ background: band.color }" />{{ band.label }}
+          <span v-for="band in SEVERITY_BANDS" :key="band.label" class="legend-item">
+            <i :style="{ background: band.color }" />{{ band.label }} {{ band.range }}
           </span>
           <span class="legend-hint">滚轮缩放 · 拖拽平移 · 点击国家筛选</span>
         </div>
@@ -113,16 +113,46 @@
         >
           <el-option v-for="item in EVENT_TYPE_OPTIONS" :key="item.value" :label="item.label" :value="item.value" />
         </el-select>
-        <el-input-number
-          v-model="searchForm.minSeverity"
-          :min="0"
-          :max="100"
-          :step="10"
-          controls-position="right"
-          placeholder="最低严重度"
-          style="width: 140px"
+        <!--
+          数据源筛选：各源量级差两个数量级（OFAC 制裁名单 1.9 万条 vs Federal Register 19 条），
+          不按源筛的话「名单条目」会把真正的风险事件完全淹没。
+          无产出的源（如当前采集失败的 GDELT）保留在选项里并置灰，标成「无数据」——
+          隐藏的话用户会以为是筛选没生效，而不是该源本身没数据。
+        -->
+        <el-select
+          v-model="searchForm.sourceCode"
+          placeholder="全部数据源"
+          clearable
+          style="width: 230px"
           @change="handleSearch"
-        />
+        >
+          <el-option
+            v-for="item in sourceOptions"
+            :key="item.sourceCode"
+            :label="sourceLabel(item)"
+            :value="item.sourceCode"
+            :disabled="!item.eventCount"
+          />
+        </el-select>
+        <!--
+          严重度按色阶档位选，与地图图例同一份 SEVERITY_BANDS，不再用 0-100 数字输入框：
+          数字框既不知道档位边界，也和地图上的色阶对不上。
+          最低档「<50」不作为筛选项 —— 它等价于不筛选。
+        -->
+        <el-select
+          v-model="searchForm.minSeverity"
+          placeholder="全部严重度"
+          clearable
+          style="width: 160px"
+          @change="handleSearch"
+        >
+          <el-option
+            v-for="band in SEVERITY_FILTER_OPTIONS"
+            :key="band.min"
+            :label="`${band.label} ${band.range}`"
+            :value="band.min"
+          />
+        </el-select>
         <el-button :icon="Refresh" @click="fetchList">刷新</el-button>
       </div>
     </div>
@@ -184,9 +214,10 @@ import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { MoreFilled, Refresh } from '@element-plus/icons-vue'
 import RiskIntelMap from './RiskIntelMap.vue'
-import { listRiskIntelEvents, collectRiskIntelEvents, generateRiskIntelDigest } from '@/api/risk-intel'
+import { listRiskIntelEvents, listRiskIntelSources, collectRiskIntelEvents, generateRiskIntelDigest } from '@/api/risk-intel'
+import { SEVERITY_BANDS, severityColor } from '@/constants/map'
 import { PAGE_SIZE_OPTIONS } from '@/constants'
-import { formatDateTime } from '@/utils/datetime'
+import { formatDateTime, parseServerTime } from '@/utils/datetime'
 
 /**
  * 工作台 · 地缘风险指挥中心
@@ -230,14 +261,9 @@ const WINDOW_OPTIONS = [
   { value: 720, label: '30 天' },
 ]
 
-/** 色阶与地图、事件流保持一致：阈值对齐后端 HIGH=75 / MEDIUM=50 */
-const SEVERITY_LEGEND = [
-  { min: 85, color: '#c0392b', label: '极高 85+' },
-  { min: 75, color: '#e67e22', label: '高 75-84' },
-  { min: 65, color: '#f1c40f', label: '中高 65-74' },
-  { min: 50, color: '#5dade2', label: '中 50-64' },
-  { min: 0, color: '#aeb6bf', label: '低 <50' },
-]
+// 严重度色阶统一由 @/constants/map 提供（地图填充、图例、事件流共用一份，避免三处口径漂移）
+/** 严重度筛选项：剔除最低档「<50」—— 它与「不筛选」等价，留着只会让人以为筛掉了什么 */
+const SEVERITY_FILTER_OPTIONS = SEVERITY_BANDS.filter((band) => band.min > 0)
 
 const countries = computed(() => props.riskIntel?.countries || [])
 const latest = computed(() => props.riskIntel?.latest || [])
@@ -262,7 +288,7 @@ watch(
 
 // ==================== 列表（筛选 + 分页） ====================
 
-const searchForm = reactive({ keyword: '', eventType: '', minSeverity: undefined })
+const searchForm = reactive({ keyword: '', eventType: '', minSeverity: undefined, sourceCode: '' })
 const countryFilter = ref('')
 const list = ref([])
 const listLoading = ref(false)
@@ -270,14 +296,22 @@ const total = ref(0)
 const pageNum = ref(1)
 const pageSize = ref(10)
 const operating = ref(false)
+/** 数据源选项：[{ sourceCode, sourceName, eventCount }]，由后端连表统计，含 0 条源 */
+const sourceOptions = ref([])
 
 const hasFilter = computed(
   () =>
     Boolean(searchForm.keyword) ||
     Boolean(searchForm.eventType) ||
     searchForm.minSeverity != null ||
+    Boolean(searchForm.sourceCode) ||
     Boolean(countryFilter.value),
 )
+
+/** 数据源下拉文案：带上条数才知道各源量级，0 条的显式标「无数据」 */
+function sourceLabel(item) {
+  return item.eventCount ? `${item.sourceName}（${item.eventCount}）` : `${item.sourceName}（无数据）`
+}
 
 /** 地图点国家后，用该国中文名做标签展示（地图只回传 ISO2） */
 const countryName = computed(() => {
@@ -285,7 +319,23 @@ const countryName = computed(() => {
   return hit?.nameZh || countryFilter.value
 })
 
-onMounted(fetchList)
+onMounted(() => {
+  fetchList()
+  loadSources()
+})
+
+/**
+ * 拉取数据源选项
+ * <p>只在挂载时取一次：源清单来自 risk_intel_source 配置表，不随事件数据变化。
+ */
+async function loadSources() {
+  try {
+    const res = await listRiskIntelSources()
+    sourceOptions.value = res?.data || []
+  } catch {
+    /* 拦截器已统一弹错；下拉为空时用户仍可用其它筛选条件 */
+  }
+}
 
 async function fetchList() {
   listLoading.value = true
@@ -296,6 +346,7 @@ async function fetchList() {
       keyword: searchForm.keyword || undefined,
       eventType: searchForm.eventType || undefined,
       minSeverity: searchForm.minSeverity ?? undefined,
+      sourceCode: searchForm.sourceCode || undefined,
       country: countryFilter.value || undefined,
     })
     list.value = res?.data?.records || []
@@ -348,20 +399,17 @@ async function handleCommand(command) {
 
 // ==================== 展示工具 ====================
 
-function severityColor(severity) {
-  return SEVERITY_LEGEND.find((band) => (severity ?? 0) >= band.min)?.color || '#aeb6bf'
-}
-
 function eventTypeTag(eventType) {
   return ['CONFLICT', 'SANCTION', 'EXPORT_CONTROL'].includes(eventType) ? 'danger' : 'warning'
 }
 
 /** 相对时间：实时流里「3 分钟前」比绝对时间更有用 */
 function relativeTime(value) {
-  if (!value) return '-'
-  const target = new Date(value)
-  if (Number.isNaN(target.getTime())) return '-'
+  // 后端时间不带时区，必须按东八区解析，否则非东八区的浏览器算出来是错的
+  const target = parseServerTime(value)
+  if (!target) return '-'
   const diffMinutes = Math.floor((Date.now() - target.getTime()) / 60000)
+  // 负数说明时间在未来（数据源时钟偏差），按"刚刚"处理，避免出现"-3 分钟前"
   if (diffMinutes < 1) return '刚刚'
   if (diffMinutes < 60) return `${diffMinutes} 分钟前`
   const diffHours = Math.floor(diffMinutes / 60)
@@ -489,7 +537,8 @@ function relativeTime(value) {
 }
 
 .map-box {
-  height: 480px;
+  /* 换成街道级底图后需要更高的视口，488 太小；与右侧事件流保持同高 */
+  height: 560px;
   border: 1px solid #edf0f5;
   border-radius: 8px;
   overflow: hidden;
@@ -546,7 +595,7 @@ function relativeTime(value) {
 }
 
 .feed-list {
-  height: 480px;
+  height: 560px;
   overflow-y: auto;
   display: flex;
   flex-direction: column;

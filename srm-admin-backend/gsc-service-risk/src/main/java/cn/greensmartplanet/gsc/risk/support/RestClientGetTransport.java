@@ -3,6 +3,7 @@ package cn.greensmartplanet.gsc.risk.support;
 import org.springframework.web.client.RestClient;
 
 import java.io.IOException;
+import java.net.URI;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 
@@ -27,9 +28,20 @@ public class RestClientGetTransport implements HttpGetTransport {
 
     @Override
     public byte[] get(String url) throws IOException {
+        // ⚠️ 必须传 java.net.URI，不能传 String。
+        // RestClient.uri(String) 会把入参当 **URI 模板**再编码一次：调用方已经转义好的
+        // %20 / %22 会被翻成 %2520 / %2522，服务端解一次后拿到字面量 "%20"，
+        // 查询参数直接变乱码 —— GDELT 因此报 "keywords were too short or too common"，
+        // 表现就是「这个源永远采不到数据」。传 URI 对象则按原样使用，不再二次编码。
+        URI target;
+        try {
+            target = URI.create(url);
+        } catch (IllegalArgumentException e) {
+            throw new IOException("非法请求地址：" + url, e);
+        }
         return client
                 .get()
-                .uri(url)
+                .uri(target)
                 .exchange((request, response) -> {
                     int status = response.getStatusCode().value();
                     byte[] body = readBody(response.getBody());

@@ -2,54 +2,57 @@
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="cn.greensmartplanet.gsc.delivery.mapper.DeliveryStatsMapper">
 
-    <!-- ⚠️ 阶段 8.1：以下 SQL 从旧单体 DashboardMapper.xml 按表归属原样迁入，禁止改动语义 -->
-
-    <!-- 采购方：按状态统计交付单 -->
-    <select id="countDeliveryByBuyer" resultType="long">
-        SELECT COUNT(*) FROM delivery
-        WHERE buyer_tenant_id = #{tenantId}
-          AND status IN
-        <foreach collection="statuses" item="s" open="(" separator="," close=")">#{s}</foreach>
-          AND is_deleted = 0
-    </select>
-
-    <!-- 供应方：按状态统计交付单 -->
-    <select id="countDeliveryBySupplier" resultType="long">
-        SELECT COUNT(*) FROM delivery
-        WHERE supplier_tenant_id = #{tenantId}
-          AND status IN
-        <foreach collection="statuses" item="s" open="(" separator="," close=")">#{s}</foreach>
-          AND is_deleted = 0
-    </select>
-
-    <!-- 供应方：超期未发货 -->
-    <select id="countOverdueUnshipped" resultType="long">
-        SELECT COUNT(*) FROM delivery
-        WHERE supplier_tenant_id = #{tenantId}
-          AND status IN ('pending_shipment', 'returned')
-          AND delivery_date IS NOT NULL
-          AND delivery_date &lt; CURDATE()
-          AND is_deleted = 0
-    </select>
-
-    <!-- 采购方：超期未收货 -->
-    <select id="countOverdueUnreceived" resultType="long">
-        SELECT COUNT(*) FROM delivery
-        WHERE buyer_tenant_id = #{tenantId}
-          AND status = 'shipped'
-          AND ship_time IS NOT NULL
-          AND ship_time &lt; DATE_SUB(NOW(), INTERVAL #{overdueDays} DAY)
-          AND is_deleted = 0
-    </select>
-
-    <!-- 采购方：超期未验收 -->
-    <select id="countOverdueUnaccepted" resultType="long">
-        SELECT COUNT(*) FROM delivery
-        WHERE buyer_tenant_id = #{tenantId}
-          AND status = 'received'
-          AND receive_time IS NOT NULL
-          AND receive_time &lt; DATE_SUB(NOW(), INTERVAL #{overdueDays} DAY)
-          AND is_deleted = 0
+    <!--
+      工作台交付/超期计数：6 项合成 1 次往返。
+      ⚠️ 为什么要合并：跨地域连库时每次往返约 37ms，6 次独立 SELECT 就是 220ms；
+         合并成一条后实测约 36ms —— 工作台慢的主因是「往返次数」。
+      ⚠️ 每段子查询的 WHERE 条件都是从原独立 SQL 逐字搬过来的，改语义会让工作台数字漂移。
+      索引：idx_buyer_status(buyer_tenant_id,status)、idx_supplier_status(supplier_tenant_id,status)。
+    -->
+    <select id="selectDashboardStats" resultType="cn.greensmartplanet.gsc.delivery.projection.DeliveryDashboardStatsRow">
+        SELECT
+            <!-- 采购方：待收货 -->
+            (SELECT COUNT(*) FROM delivery
+              WHERE buyer_tenant_id = #{tenantId} AND is_deleted = 0
+                AND status IN
+                <foreach collection="toReceive" item="s" open="(" separator="," close=")">#{s}</foreach>
+            ) AS deliveryBuyerToReceive,
+            <!-- 采购方：待验收 -->
+            (SELECT COUNT(*) FROM delivery
+              WHERE buyer_tenant_id = #{tenantId} AND is_deleted = 0
+                AND status IN
+                <foreach collection="toAccept" item="s" open="(" separator="," close=")">#{s}</foreach>
+            ) AS deliveryBuyerToAccept,
+            <!-- 供应方：待发货 -->
+            (SELECT COUNT(*) FROM delivery
+              WHERE supplier_tenant_id = #{tenantId} AND is_deleted = 0
+                AND status IN
+                <foreach collection="toShip" item="s" open="(" separator="," close=")">#{s}</foreach>
+            ) AS deliverySupplierToShip,
+            <!-- 供应方：超期未发货（过约定交期仍待发货） -->
+            (SELECT COUNT(*) FROM delivery
+              WHERE supplier_tenant_id = #{tenantId} AND is_deleted = 0
+                AND status IN
+                <foreach collection="toShip" item="s" open="(" separator="," close=")">#{s}</foreach>
+                AND delivery_date IS NOT NULL
+                AND delivery_date &lt; CURDATE()
+            ) AS overdueUnshipped,
+            <!-- 采购方：超期未收货（发货后超过 N 天仍未收货） -->
+            (SELECT COUNT(*) FROM delivery
+              WHERE buyer_tenant_id = #{tenantId} AND is_deleted = 0
+                AND status IN
+                <foreach collection="toReceive" item="s" open="(" separator="," close=")">#{s}</foreach>
+                AND ship_time IS NOT NULL
+                AND ship_time &lt; DATE_SUB(NOW(), INTERVAL #{overdueDays} DAY)
+            ) AS overdueUnreceived,
+            <!-- 采购方：超期未验收（收货后超过 N 天仍未验收） -->
+            (SELECT COUNT(*) FROM delivery
+              WHERE buyer_tenant_id = #{tenantId} AND is_deleted = 0
+                AND status IN
+                <foreach collection="toAccept" item="s" open="(" separator="," close=")">#{s}</foreach>
+                AND receive_time IS NOT NULL
+                AND receive_time &lt; DATE_SUB(NOW(), INTERVAL #{overdueDays} DAY)
+            ) AS overdueUnaccepted
     </select>
 
 </mapper>

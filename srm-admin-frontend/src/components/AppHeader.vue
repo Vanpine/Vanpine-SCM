@@ -113,6 +113,7 @@ import { Fold, Expand, Key, User } from '@element-plus/icons-vue'
 import LangSwitch from '@/components/LangSwitch.vue'
 import { getNotificationList, getNotificationUnreadCount, markNotificationRead, markAllNotificationsRead } from '@/api/notification'
 import { formatTime } from '@/utils/format'
+import { parseServerTime } from '@/utils/datetime'
 
 const router = useRouter()
 const route = useRoute()
@@ -267,8 +268,10 @@ function typeIcon(type) {
 
 /** 相对时间：刚刚/X分钟前/X小时前/昨天/X天前，超过7天回退完整日期 */
 function relativeTime(time) {
-  if (!time) return ''
-  const t = new Date(time.replace(/-/g, '/')).getTime()
+  // 后端时间不带时区，必须按东八区解析；直接 new Date() 会被当成浏览器本地时区
+  const parsed = parseServerTime(time)
+  if (!parsed) return ''
+  const t = parsed.getTime()
   const now = Date.now()
   const diff = now - t
   const MIN = 60 * 1000

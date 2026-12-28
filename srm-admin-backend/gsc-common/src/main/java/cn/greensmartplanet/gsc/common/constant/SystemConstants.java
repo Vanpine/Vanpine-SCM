@@ -129,16 +129,45 @@ public final class SystemConstants {
      */
     public static final long DELIVERY_RISK_SCAN_LOCK_TTL = 240L;
     /**
+     * 交期延误预警扫描锁 TTL（秒）：10 分钟。任务每天 9 点跑一次，
+     * TTL 只需远大于单次扫描耗时；万一实例中途崩溃，过期后另一实例还能接着跑。
+     */
+    public static final long DELIVERY_DELAY_WARNING_LOCK_TTL = 600L;
+    /**
+     * 交付批次号分配锁 TTL（秒）：20。
+     * <p>
+     * 下限：持锁方只做「查最大批次号 + 插入」——毫秒级，事务内最多夹一次 Feign
+     * （连接超时 3s），20 秒有足够余量。
+     * <p>
+     * 上限很关键：实例在持锁期间崩溃时锁不会主动释放，只能等 TTL。合同签署自动建首批
+     * 走 MQ，重试窗口是 10s / 40s 两次 —— TTL 必须短于最后一次重试，
+     * 否则三次都撞在残留锁上、消息进死信，该合同永远没有首批交付单。
+     */
+    public static final long DELIVERY_BATCH_NO_LOCK_TTL = 20L;
+    /**
+     * 工作台地缘风险概览缓存前缀（Redis，多实例共享）。
+     * <p>key 形如 {@code risk:intel:overview:{窗口小时}:{事件条数}}。
+     */
+    public static final String RISK_INTEL_OVERVIEW_CACHE_PREFIX = "risk:intel:overview:";
+    /**
+     * 工作台地缘风险概览缓存 TTL（秒）：60。
+     * <p>
+     * 这份数据不含租户维度 —— 所有用户看到的是同一份，而采集源最快 15 分钟才更新一次。
+     * 不加缓存时，每个用户每 60 秒都会把 6 条聚合查询（含一次 JSON_TABLE 展开）重算一遍，
+     * 人数一多就是纯浪费。TTL 取 60 秒：比数据刷新快 15 倍，用户完全感知不到，
+     * 又能把「N 个用户 × 每分钟」压成「每分钟 1 次」。
+     */
+    public static final long RISK_INTEL_OVERVIEW_CACHE_TTL = 60L;
+    /**
      * 地缘情报采集锁 TTL（秒）—— 按源分档，都取「调度周期 - 1 分钟」，
      * 保证锁不跨轮次残留，同时覆盖单次采集（含限频等待与指数退避）的最长耗时。
-     * <p>GDELT/GDACS 每 15 分钟一轮；联邦公报每 30 分钟；OFAC/OpenSanctions/UN 每小时。
+     * <p>GDELT/GDACS/RSS 新闻每 15 分钟一轮；联邦公报每 30 分钟。
      */
     public static final long RISK_INTEL_GDELT_LOCK_TTL = 840L;
     public static final long RISK_INTEL_GDACS_LOCK_TTL = 840L;
     public static final long RISK_INTEL_FEDERAL_REGISTER_LOCK_TTL = 1740L;
-    public static final long RISK_INTEL_OFAC_LOCK_TTL = 3540L;
-    public static final long RISK_INTEL_OPENSANCTIONS_LOCK_TTL = 3540L;
-    public static final long RISK_INTEL_UN_LOCK_TTL = 3540L;
+    /** RSS 新闻源（gCaptain / Supply Chain Dive / Hellenic Shipping）：每 15 分钟一轮，TTL 14 分钟 */
+    public static final long RISK_INTEL_NEWS_LOCK_TTL = 840L;
     /** 地缘风险日报生成锁 TTL（秒）：29 分钟，覆盖单日全量统计 + upsert */
     public static final long RISK_INTEL_DIGEST_LOCK_TTL = 1740L;
     /**

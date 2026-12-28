@@ -45,7 +45,8 @@ class GdeltDocCollectorTest {
         assertEquals("https://example.com/news/export-controls-chips", event.getUrl());
         assertEquals(RiskEventType.EXPORT_CONTROL, event.getEventType(),
                 "标题含 export control，应归类为 EXPORT_CONTROL");
-        assertEquals(75, event.getSeverity());
+        // 严重度 = 类型基线(EXPORT_CONTROL 75) + 中信号("control" +6)
+        assertEquals(81, event.getSeverity());
         assertEquals(java.util.List.of("United States"), event.getCountries());
         assertEquals(java.util.List.of("example.com", "lang:English"), event.getActors());
         // seendate 20261216T053000Z 是 UTC，换算到系统默认时区
@@ -61,7 +62,8 @@ class GdeltDocCollectorTest {
                 .events().get(1);
 
         assertEquals(RiskEventType.TARIFF, event.getEventType());
-        assertEquals(65, event.getSeverity());
+        // 基线(TARIFF 65) + 强信号("take effect" +15) + 中信号("tariffs" +6)
+        assertEquals(86, event.getSeverity());
     }
 
     @Test

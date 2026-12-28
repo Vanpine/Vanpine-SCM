@@ -47,7 +47,7 @@ public class GdacsRssCollector implements RiskEventCollector {
     public GdacsRssCollector(RiskIntelProperties properties, RiskIntelHttpClientFactory httpClientFactory) {
         this.properties = properties;
         RiskIntelProperties.Basic config = properties.getSources().getGdacs();
-        this.httpClient = httpClientFactory.create(SOURCE_CODE, config.getMinIntervalMillis(), false);
+        this.httpClient = httpClientFactory.create(SOURCE_CODE, config.getMinIntervalMillis());
     }
 
     @Override

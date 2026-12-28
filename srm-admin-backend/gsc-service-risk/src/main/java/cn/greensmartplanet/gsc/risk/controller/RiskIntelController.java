@@ -4,6 +4,7 @@ import cn.greensmartplanet.gsc.common.result.PageResult;
 import cn.greensmartplanet.gsc.common.result.R;
 import cn.greensmartplanet.gsc.framework.audit.AuditLog;
 import cn.greensmartplanet.gsc.risk.projection.RiskIntelEventRow;
+import cn.greensmartplanet.gsc.risk.projection.SourceCountRow;
 import cn.greensmartplanet.gsc.risk.service.RiskIntelAdminService;
 import cn.greensmartplanet.gsc.risk.vo.RiskIntelDigestVO;
 import io.swagger.v3.oas.annotations.Operation;
@@ -19,6 +20,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.time.LocalDate;
+import java.util.List;
 
 /**
  * 地缘风险情报控制器（工作台数据源 + 超管运维入口）
@@ -56,8 +58,22 @@ public class RiskIntelController {
             @RequestParam(required = false) Integer minSeverity,
             @RequestParam(required = false) String keyword,
             @Parameter(description = "国家 ISO2 码（工作台地图点击下钻）")
-            @RequestParam(required = false) String country) {
-        return R.ok(riskIntelAdminService.pageEvents(page, pageSize, eventType, minSeverity, keyword, country));
+            @RequestParam(required = false) String country,
+            @Parameter(description = "数据源编码：gdelt/gdacs/federal_register/ofac/opensanctions/un")
+            @RequestParam(required = false) String sourceCode) {
+        return R.ok(riskIntelAdminService.pageEvents(page, pageSize, eventType, minSeverity, keyword, country, sourceCode));
+    }
+
+    /**
+     * 数据源选项（列表页「数据源」下拉）
+     * <p>
+     * 返回全部已配置源及库内事件数；无数据的源也在列表里（eventCount = 0），
+     * 前端标注「无数据」，便于区分「没筛到」与「源本身没产出」。
+     */
+    @Operation(summary = "地缘风险数据源选项")
+    @GetMapping("/sources")
+    public R<List<SourceCountRow>> listSources() {
+        return R.ok(riskIntelAdminService.listSources());
     }
 
     /**

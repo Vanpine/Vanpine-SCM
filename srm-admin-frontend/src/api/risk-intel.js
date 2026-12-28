@@ -6,10 +6,20 @@ import request from './request'
 
 /**
  * 地缘风险事件分页查询
- * @param {{ page?: number, pageSize?: number, eventType?: string, minSeverity?: number, keyword?: string }} params
+ * @param {{ page?: number, pageSize?: number, eventType?: string, minSeverity?: number,
+ *           keyword?: string, country?: string, sourceCode?: string }} params
  */
 export function listRiskIntelEvents(params) {
   return request.get('/admin/risk-intel/events', { params })
+}
+
+/**
+ * 数据源选项（各情报源及其库内事件数）
+ * <p>无数据的源也会返回（eventCount = 0），由页面标注「无数据」，
+ * 便于区分「这个源没筛到」和「这个源本身没产出」。
+ */
+export function listRiskIntelSources() {
+  return request.get('/admin/risk-intel/sources')
 }
 
 /**

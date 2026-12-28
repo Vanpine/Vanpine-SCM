@@ -5,6 +5,7 @@ import cn.greensmartplanet.gsc.risk.digest.RiskIntelDigestService;
 import cn.greensmartplanet.gsc.risk.entity.RiskIntelDigest;
 import cn.greensmartplanet.gsc.risk.mapper.RiskIntelEventMapper;
 import cn.greensmartplanet.gsc.risk.projection.RiskIntelEventRow;
+import cn.greensmartplanet.gsc.risk.projection.SourceCountRow;
 import cn.greensmartplanet.gsc.risk.support.CountryNormalizer;
 import cn.greensmartplanet.gsc.risk.support.RiskIntelAsyncRunner;
 import cn.greensmartplanet.gsc.risk.support.Texts;
@@ -56,9 +57,11 @@ public class RiskIntelAdminService {
      * @param minSeverity 最低严重度过滤，null 不过滤
      * @param keyword     标题/摘要模糊匹配，null/空 不过滤
      * @param country     国家 ISO2 码过滤（工作台地图点击下钻），null/空 不过滤
+     * @param sourceCode  数据源编码过滤（risk_intel_source.source_code），null/空 不过滤
      */
     public PageResult<RiskIntelEventRow> pageEvents(int pageNum, int pageSize, String eventType,
-                                                    Integer minSeverity, String keyword, String country) {
+                                                    Integer minSeverity, String keyword, String country,
+                                                    String sourceCode) {
         // 1. 分页参数合法化：页码下限 1，页大小上下限收敛
         int safePage = Math.max(pageNum, 1);
         int safeSize = pageSize <= 0 ? DEFAULT_PAGE_SIZE : Math.min(pageSize, MAX_PAGE_SIZE);
@@ -72,19 +75,33 @@ public class RiskIntelAdminService {
             return PageResult.of(List.of(), 0, safePage, safeSize);
         }
 
-        // 3. 计数与取页用同一套过滤条件（XML 里抽了 Admin_Filter 共用），保证分页器页码准确
-        long total = eventMapper.countForAdmin(eventType, minSeverity, keyword, countryAliases);
+        // 3. 数据源编码去空白：前端清空下拉时可能传来空串，空串不能当有效过滤条件下推
+        String safeSourceCode = Texts.trimToNull(sourceCode);
+
+        // 4. 计数与取页用同一套过滤条件（XML 里抽了 Admin_Filter 共用），保证分页器页码准确
+        long total = eventMapper.countForAdmin(eventType, minSeverity, keyword, countryAliases, safeSourceCode);
         List<RiskIntelEventRow> records = total == 0
                 ? List.of()
-                : eventMapper.selectPageForAdmin(eventType, minSeverity, keyword, countryAliases, offset, safeSize);
+                : eventMapper.selectPageForAdmin(eventType, minSeverity, keyword, countryAliases,
+                        safeSourceCode, offset, safeSize);
 
         return PageResult.of(records, total, safePage, safeSize);
     }
 
     /**
+     * 数据源选项（列表页「数据源」下拉）
+     * <p>
+     * 返回全部已配置的情报源及其库内事件数，无数据的源（如当前采集失败的 GDELT）也在列表中，
+     * 由前端标注「无数据」—— 这样用户能区分「这个源没筛到」和「这个源本身没产出」。
+     */
+    public List<SourceCountRow> listSources() {
+        return eventMapper.selectSourceCounts();
+    }
+
+    /**
      * 手动触发一轮采集（全部启用源）
      * <p>
-     * 异步执行并立即返回：OpenSanctions 全量 CSV 约 70MB、OFAC 约 6MB，
+     * 异步执行并立即返回：多个源顺序采一轮可能耗时数十秒，
      * 同步执行会打穿网关 response-timeout（CLAUDE.md §7.0）。
      * <p>
      * <b>为什么用 @Async 而不是 MQ</b>：手动采集是「立即拉一次」的旁路兜底动作——

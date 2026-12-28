@@ -90,43 +90,22 @@
         @refresh="loadDashboard"
       />
 
-      <el-row :gutter="16" class="bottom-row">
-        <!-- 近期动态为空时（超管恒为空）快捷入口占满整行，不留半屏空白 -->
-        <el-col :xs="24" :md="hasActivities ? 8 : 24">
-          <el-card shadow="never" class="section-card">
-            <template #header><span class="section-title">快捷入口</span></template>
-            <div class="quick-grid">
-              <button
-                v-for="link in quickActions"
-                :key="link.path"
-                type="button"
-                class="quick-item"
-                @click="goLink(link.path)"
-              >
-                <el-icon class="quick-icon"><component :is="link.icon" /></el-icon>
-                <span>{{ link.label }}</span>
-              </button>
-            </div>
-          </el-card>
-        </el-col>
-        <el-col v-if="hasActivities" :xs="24" :md="16">
-          <el-card shadow="never" class="section-card">
-            <template #header><span class="section-title">近期动态</span></template>
-            <div class="activity-list">
-              <div
-                v-for="(act, i) in data.recentActivities"
-                :key="i"
-                class="activity-item"
-                :class="{ 'is-clickable': !!act.link }"
-                @click="goLink(act.link)"
-              >
-                <span class="activity-desc">{{ act.desc }}</span>
-                <span class="activity-time">{{ act.time }}</span>
-              </div>
-            </div>
-          </el-card>
-        </el-col>
-      </el-row>
+      <!-- 近期动态：无数据时整块不渲染（超管后端恒为空，不留半屏空白） -->
+      <el-card v-if="hasActivities" shadow="never" class="section-card">
+        <template #header><span class="section-title">近期动态</span></template>
+        <div class="activity-list">
+          <div
+            v-for="(act, i) in data.recentActivities"
+            :key="i"
+            class="activity-item"
+            :class="{ 'is-clickable': !!act.link }"
+            @click="goLink(act.link)"
+          >
+            <span class="activity-desc">{{ act.desc }}</span>
+            <span class="activity-time">{{ act.time }}</span>
+          </div>
+        </div>
+      </el-card>
     </template>
   </div>
 </template>
@@ -140,17 +119,6 @@ import { fetchDashboardStats } from '@/api/dashboard'
 import RiskIntelPanel from './components/RiskIntelPanel.vue'
 import { useDashboardPolling } from '@/composables/useDashboardPolling'
 import { ROLE_TAG_TYPE_MAP } from '@/constants'
-import {
-  Document,
-  Histogram,
-  List,
-  Notebook,
-  OfficeBuilding,
-  Search,
-  Setting,
-  Stamp,
-  User,
-} from '@element-plus/icons-vue'
 
 const router = useRouter()
 const authStore = useAuthStore()
@@ -174,36 +142,6 @@ const STAT_LINK_FALLBACK = {
   待审核入驻: '/admin/application',
 }
 
-/** 快捷入口：图标+文字宫格（路由属前端信息） */
-const QUICK_ACTIONS = {
-  SUPER_ADMIN: [
-    { path: '/admin/application', label: '入驻审核', icon: Stamp },
-    { path: '/admin/tenant', label: '租户管理', icon: OfficeBuilding },
-    { path: '/admin/audit-log', label: '操作日志', icon: List },
-  ],
-  TENANT_ADMIN: [
-    { path: '/admin/user', label: '用户管理', icon: User },
-    { path: '/admin/role', label: '角色管理', icon: Setting },
-  ],
-  BUYER: [
-    { path: '/procurement/inquiry', label: '创建询盘', icon: Document },
-    { path: '/procurement/compare', label: '比价管理', icon: Histogram },
-    { path: '/procurement/contract', label: '合同管理', icon: Notebook },
-    { path: '/matching/requirement', label: '找供应商', icon: Search },
-  ],
-  SUPPLIER: [
-    { path: '/procurement/inquiry', label: '报价管理', icon: Document },
-    { path: '/procurement/contract', label: '合同管理', icon: Notebook },
-    { path: '/matching/requirement', label: '找需求', icon: Search },
-  ],
-  BOTH: [
-    { path: '/procurement/inquiry', label: '询盘管理', icon: Document },
-    { path: '/procurement/compare', label: '比价管理', icon: Histogram },
-    { path: '/procurement/contract', label: '合同管理', icon: Notebook },
-    { path: '/matching/requirement', label: '找供应商', icon: Search },
-  ],
-}
-
 function roleTagType(roleName) {
   return ROLE_TAG_TYPE_MAP[roleName] || 'info'
 }
@@ -220,8 +158,6 @@ const currentRole = computed(() => {
 })
 
 const data = computed(() => dashboardData.value)
-
-const quickActions = computed(() => QUICK_ACTIONS[currentRole.value] || [])
 
 /** 双身份拆成采购/供应两组；后端无 group 时按 8 条指标兜底切分 */
 const statGroups = computed(() => {
@@ -291,9 +227,9 @@ function goLink(link) {
 /** 地缘风险的运维入口（立即采集 / 生成日报）只对超管开放，与后端 @PreAuthorize 口径一致 */
 const canOperate = computed(() => currentRole.value === 'SUPER_ADMIN')
 
-/** 拉一次工作台数据（首屏与轮询共用） */
+/** 拉一次工作台数据（首屏与轮询共用）；角色由后端按登录态推导，前端不传 */
 async function loadDashboard() {
-  const res = await fetchDashboardStats(currentRole.value, riskHours.value)
+  const res = await fetchDashboardStats(riskHours.value)
   dashboardData.value = res?.data || { stats: [], todos: [], recentActivities: [] }
 }
 
@@ -455,10 +391,6 @@ async function handleRiskHoursChange(hours) {
   color: rgba(0, 0, 0, 0.88);
 }
 
-.bottom-row :deep(.el-col) {
-  margin-bottom: 16px;
-}
-
 .todo-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -511,43 +443,6 @@ async function handleRiskHoursChange(hours) {
 
 .todo-count.zero {
   color: rgba(0, 0, 0, 0.25);
-}
-
-.quick-grid {
-  display: grid;
-  /* auto-fit：卡片变宽（近期动态为空时占满整行）时按钮均分整行，不会挤在左边留半屏空白 */
-  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
-  gap: 12px;
-  padding: 8px 0 8px;
-}
-
-.quick-item {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 8px;
-  margin: 0;
-  padding: 16px 8px;
-  border: 1px solid #f0f0f0;
-  border-radius: 8px;
-  background: #fff;
-  color: rgba(0, 0, 0, 0.88);
-  font-size: 14px;
-  line-height: 22px;
-  font-family: inherit;
-  cursor: pointer;
-  appearance: none;
-  transition: border-color 0.2s, color 0.2s;
-}
-
-.quick-item:hover {
-  border-color: #0066ff;
-  color: #0066ff;
-}
-
-.quick-icon {
-  font-size: 22px;
-  color: #0066ff;
 }
 
 .activity-list {

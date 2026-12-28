@@ -152,7 +152,7 @@ public class GscFrameworkAutoConfiguration {
     }
 
     /**
-     * Feign 租户透传拦截器 — 服务间调用透传 X-Tenant-Id / Authorization
+     * Feign 租户透传拦截器 — 服务间调用透传 X-Internal-Secret / X-Tenant-Id（不转发 Authorization）
      * 仅当类路径存在 openfeign 时注册（业务服务引入 openfeign 依赖才激活）
      */
     @Bean

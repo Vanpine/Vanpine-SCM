@@ -56,7 +56,7 @@ class RiskIntelIngestServiceImplTest {
     @Test
     @DisplayName("正常入库：计算指纹、落 RAW、回填发布时间、JSON 字段序列化")
     void ingest_validEvents_insertedAsRaw() {
-        when(eventMapper.selectRecentForDedup(any(), anyInt())).thenReturn(List.of());
+        when(eventMapper.selectRecentForDedup(any(), any(), anyInt())).thenReturn(List.of());
         when(eventMapper.insertIgnoreBatch(anyList())).thenAnswer(invocation -> ((List<?>) invocation.getArgument(0)).size());
 
         IngestSummary summary = service.ingest(source(), List.of(
@@ -91,7 +91,7 @@ class RiskIntelIngestServiceImplTest {
     @Test
     @DisplayName("唯一键幂等：数据库挡掉的重复计入 duplicate，不算失败")
     void ingest_duplicateByUniqueKey_countedSeparately() {
-        when(eventMapper.selectRecentForDedup(any(), anyInt())).thenReturn(List.of());
+        when(eventMapper.selectRecentForDedup(any(), any(), anyInt())).thenReturn(List.of());
         when(eventMapper.insertIgnoreBatch(anyList())).thenReturn(0);
 
         IngestSummary summary = service.ingest(source(), List.of(
@@ -110,7 +110,7 @@ class RiskIntelIngestServiceImplTest {
         RiskIntelEvent primary = RiskIntelEvent.builder()
                 .id(9001L).sourceId(2L).dedupHash(hashHex).eventType("EXPORT_CONTROL").build();
 
-        when(eventMapper.selectRecentForDedup(any(), anyInt())).thenReturn(List.of(primary));
+        when(eventMapper.selectRecentForDedup(any(), any(), anyInt())).thenReturn(List.of(primary));
         when(eventMapper.insertIgnoreBatch(anyList())).thenAnswer(invocation -> ((List<?>) invocation.getArgument(0)).size());
 
         IngestSummary summary = service.ingest(source(), List.of(
@@ -123,19 +123,18 @@ class RiskIntelIngestServiceImplTest {
     }
 
     @Test
-    @DisplayName("同轮内的相似事件：后一条合并到本轮先写入的主事件")
-    void ingest_similarWithinSameBatch_merged() {
-        when(eventMapper.selectRecentForDedup(any(), anyInt())).thenReturn(List.of());
+    @DisplayName("同源同轮的相似标题：不合并 —— 同源重复已由 external_id 幂等挡掉，按标题合并会误伤")
+    void ingest_similarWithinSameBatch_notMerged() {
+        when(eventMapper.selectRecentForDedup(any(), any(), anyInt())).thenReturn(List.of());
         when(eventMapper.insertIgnoreBatch(anyList())).thenAnswer(invocation -> ((List<?>) invocation.getArgument(0)).size());
 
         IngestSummary summary = service.ingest(source(), List.of(
                 event("https://example.com/a", "Tropical cyclone red alert in the Bay of Bengal"),
                 event("https://example.com/b", "Tropical cyclone red alert in Bay of Bengal")));
 
-        assertEquals(1, summary.merged(), "同轮近似标题应合并");
-        List<RiskIntelEvent> saved = captured(1);
-        assertEquals("RAW", saved.get(0).getStatus());
-        assertEquals(saved.get(0).getId(), saved.get(1).getMergedIntoId());
+        assertEquals(0, summary.merged(), "同源同轮不应按标题相似度合并");
+        assertEquals(2, summary.inserted(), "两条都应作为独立事件落库");
+        captured(1).forEach(saved -> assertEquals("RAW", saved.getStatus()));
     }
 
     @Test
@@ -152,7 +151,7 @@ class RiskIntelIngestServiceImplTest {
 
         assertEquals(0, summary.merged(), "制裁名单不允许按名称相似合并");
         assertEquals(2, summary.inserted());
-        verify(eventMapper, never()).selectRecentForDedup(any(), anyInt());
+        verify(eventMapper, never()).selectRecentForDedup(any(), any(), anyInt());
         assertEquals("RAW", captured(1).get(0).getStatus());
         assertEquals("RAW", captured(1).get(1).getStatus());
     }
@@ -160,7 +159,7 @@ class RiskIntelIngestServiceImplTest {
     @Test
     @DisplayName("超过 500 条：分批写入（控制单条 SQL 体积）")
     void ingest_largeBatch_chunked() {
-        when(eventMapper.selectRecentForDedup(any(), anyInt())).thenReturn(List.of());
+        when(eventMapper.selectRecentForDedup(any(), any(), anyInt())).thenReturn(List.of());
         when(eventMapper.insertIgnoreBatch(anyList())).thenAnswer(invocation -> ((List<?>) invocation.getArgument(0)).size());
 
         List<CollectedEvent> events = new ArrayList<>();
@@ -177,7 +176,7 @@ class RiskIntelIngestServiceImplTest {
     @Test
     @DisplayName("字段收敛：严重度 0-100、置信度 0-1、超长 external_id 转 SHA-256")
     void ingest_clampsAndNormalizes() {
-        when(eventMapper.selectRecentForDedup(any(), anyInt())).thenReturn(List.of());
+        when(eventMapper.selectRecentForDedup(any(), any(), anyInt())).thenReturn(List.of());
         when(eventMapper.insertIgnoreBatch(anyList())).thenAnswer(invocation -> ((List<?>) invocation.getArgument(0)).size());
 
         String longId = "https://example.com/" + "x".repeat(400);

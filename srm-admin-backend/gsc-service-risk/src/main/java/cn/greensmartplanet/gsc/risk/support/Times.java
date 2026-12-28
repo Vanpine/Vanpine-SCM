@@ -26,13 +26,17 @@ public final class Times {
             .appendLiteral('Z')
             .toFormatter(Locale.ROOT)
             .withZone(ZoneOffset.UTC);
-    /** RSS pubDate：Wed, 16 Dec 2026 01:12:49 GMT */
-    private static final DateTimeFormatter RFC1123 =
-            DateTimeFormatter.ofPattern("EEE, dd MMM yyyy HH:mm:ss zzz", Locale.ENGLISH);
+    /**
+     * RSS pubDate：{@code Wed, 16 Dec 2026 01:12:49 GMT} 或 {@code Sat, 26 Dec 2026 08:30:00 +0000}
+     * <p>
+     * 必须用 JDK 的 {@link DateTimeFormatter#RFC_1123_DATE_TIME} —— 它同时接受时区名（GMT）
+     * 与数字偏移（+0000）。原先手写的 {@code "EEE, dd MMM yyyy HH:mm:ss zzz"} 只认时区名，
+     * 而 WordPress 系 RSS（gCaptain / Supply Chain Dive / Hellenic Shipping）给的全是
+     * {@code +0000} 形式，会让新接入的源发布时间整列解析为空。
+     */
+    private static final DateTimeFormatter RFC1123 = DateTimeFormatter.RFC_1123_DATE_TIME;
     /** 仅日期：2026-12-16 */
     private static final DateTimeFormatter DATE_ONLY = DateTimeFormatter.ISO_LOCAL_DATE;
-    /** 本地时间戳（无时区）：2026-12-16T04:25:04 */
-    private static final DateTimeFormatter ISO_LOCAL = DateTimeFormatter.ISO_LOCAL_DATE_TIME;
 
     private Times() {
     }
@@ -78,18 +82,6 @@ public final class Times {
         }
         try {
             return LocalDate.parse(value.trim(), DATE_ONLY).atStartOfDay();
-        } catch (DateTimeParseException e) {
-            return null;
-        }
-    }
-
-    /** ISO 本地时间（OpenSanctions last_change/first_seen）→ 原样本地时间 */
-    public static LocalDateTime parseIsoLocal(String value) {
-        if (value == null || value.isBlank()) {
-            return null;
-        }
-        try {
-            return LocalDateTime.parse(value.trim(), ISO_LOCAL);
         } catch (DateTimeParseException e) {
             return null;
         }

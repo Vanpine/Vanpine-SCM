@@ -171,6 +171,7 @@ public enum ErrorCode {
     PROMISE_STATUS_INVALID(13022, "该承诺交期已处理，不能重复操作"),
     PROMISE_DATE_REQUIRED(13023, "承诺交期不能为空"),
     PROMISE_REASON_REQUIRED(13024, "承诺交期原因不能为空"),
+    DELIVERY_BATCH_BUSY(13025, "该合同正在创建交付批次，请稍后重试"),
 
     // ==================== 可信交付（交付风险/补救）14xxx ====================
     RISK_NOT_FOUND(14001, "交付风险不存在"),

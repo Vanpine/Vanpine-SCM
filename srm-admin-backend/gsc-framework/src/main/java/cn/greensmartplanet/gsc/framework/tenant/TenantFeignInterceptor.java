@@ -12,14 +12,18 @@ import org.springframework.web.context.request.ServletRequestAttributes;
 import jakarta.servlet.http.HttpServletRequest;
 
 /**
- * Feign 服务间调用租户透传拦截器 — 把当前请求的租户信息与 JWT 转发给下游服务
+ * Feign 服务间调用租户透传拦截器 — 把当前请求的租户信息转发给下游服务
  * <p>
  * 租户透传链路（微服务拆分规范）：
  * 网关/上游注入 X-Internal-Secret + X-Tenant-Id → 下游 TenantFilter 校验密钥后存 ThreadLocal
- * → 本拦截器透传 X-Internal-Secret / X-Tenant-Id / X-Tenant-Code + Authorization
+ * → 本拦截器透传 X-Internal-Secret / X-Tenant-Id / X-Tenant-Code
  * → 消费侧 TenantFilter 校验密钥通过才信任租户头。
  * <p>
  * 密钥由本拦截器自行注入（不依赖上游是否透传），保证服务间调用始终带密钥。
+ * <p>
+ * ⚠️ 不转发 Authorization：内部调用靠共享密钥即可完成鉴权与租户解析
+ * （下游 TenantFilter 密钥通过后直接读 X-Tenant-Id，不看 JWT），
+ * 把用户 token 透传给每个下游服务只会扩大凭据泄露面，没有任何用途。
  * <p>
  * 注册方式：framework 自动装配（@ConditionalOnClass(RequestInterceptor.class)），
  * 引入 openfeign 依赖的服务自动获得透传能力，零配置。
@@ -50,10 +54,6 @@ public class TenantFeignInterceptor implements RequestInterceptor {
                 String tenantCode = request.getHeader(SystemConstants.HEADER_TENANT_CODE);
                 if (tenantCode != null) {
                     template.header(SystemConstants.HEADER_TENANT_CODE, tenantCode);
-                }
-                String authorization = request.getHeader("Authorization");
-                if (authorization != null) {
-                    template.header("Authorization", authorization);
                 }
             }
         }

@@ -12,9 +12,15 @@ import org.springframework.mock.web.MockFilterChain;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 
+import java.util.List;
+
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
@@ -56,6 +62,46 @@ class JwtAuthenticationFilterRedisDownTest {
     @DisplayName("权限缓存回源 DB 失败 → 同样 503（鉴权依赖不可用）")
     void permissionLoadFails_returns503() throws Exception {
         assertRejectedWith503(new DataAccessResourceFailureException("db down"));
+    }
+
+    @Test
+    @DisplayName("白名单读取首次超时但重试成功 → 正常放行，不返回 503")
+    void whitelistReadRetry_recoversRequest() throws Exception {
+        // 1. Token 合法
+        JwtTokenProvider jwtTokenProvider = mock(JwtTokenProvider.class);
+        when(jwtTokenProvider.validateToken(TOKEN)).thenReturn(true);
+        when(jwtTokenProvider.getTokenType(TOKEN)).thenReturn(JwtTokenProvider.TOKEN_TYPE_ACCESS);
+        when(jwtTokenProvider.getUserIdFromToken(TOKEN)).thenReturn(1L);
+
+        // 2. 白名单第一次抛超时，第二次返回真实 Token
+        @SuppressWarnings("unchecked")
+        RedisTemplate<String, Object> redisTemplate = mock(RedisTemplate.class);
+        @SuppressWarnings("unchecked")
+        ValueOperations<String, Object> valueOps = mock(ValueOperations.class);
+        when(redisTemplate.opsForValue()).thenReturn(valueOps);
+        when(valueOps.get("accessToken:1"))
+                .thenThrow(new QueryTimeoutException("Redis command timed out"))
+                .thenReturn(TOKEN);
+
+        // 3. 权限缓存返回空列表（本用例只关心白名单重试）
+        PermissionCache permissionCache = mock(PermissionCache.class);
+        when(permissionCache.load(eq(1L), any())).thenReturn(List.of());
+
+        @SuppressWarnings("unchecked")
+        ObjectProvider<PermissionProvider> permissionProvider = mock(ObjectProvider.class);
+        JwtAuthenticationFilter filter = new JwtAuthenticationFilter(
+                jwtTokenProvider, redisTemplate, permissionProvider, permissionCache);
+
+        MockHttpServletRequest request = new MockHttpServletRequest("GET", "/api/admin/contracts");
+        request.addHeader("Authorization", "Bearer " + TOKEN);
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        MockFilterChain chain = new MockFilterChain();
+
+        filter.doFilter(request, response, chain);
+
+        assertThat(chain.getRequest()).as("重试成功后应正常放行").isNotNull();
+        assertThat(response.getStatus()).isEqualTo(200);
+        verify(valueOps, times(2)).get("accessToken:1");
     }
 
     /**

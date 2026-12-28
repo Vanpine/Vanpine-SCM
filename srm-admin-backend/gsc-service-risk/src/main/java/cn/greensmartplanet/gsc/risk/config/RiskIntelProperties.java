@@ -1,5 +1,6 @@
 package cn.greensmartplanet.gsc.risk.config;
 
+import cn.greensmartplanet.gsc.risk.enums.RiskEventType;
 import lombok.Data;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
@@ -30,7 +31,7 @@ public class RiskIntelProperties {
     /** 每日汇总 */
     private final Digest digest = new Digest();
 
-    /** 六个免费数据源 */
+    /** 数据源 */
     private final Sources sources = new Sources();
 
     @Data
@@ -39,8 +40,6 @@ public class RiskIntelProperties {
         private int connectTimeoutMillis = 10_000;
         /** 普通接口读超时（毫秒） */
         private int readTimeoutMillis = 60_000;
-        /** 全量名单下载读超时（毫秒）：OFAC 约 6MB、OpenSanctions 约 70MB */
-        private int bulkReadTimeoutMillis = 300_000;
         /** 单个请求最大尝试次数（含首次） */
         private int maxAttempts = 3;
         /** 指数退避起始间隔（毫秒） */
@@ -72,12 +71,31 @@ public class RiskIntelProperties {
         private Gdelt gdelt = new Gdelt();
         private Basic gdacs = new Basic();
         private FederalRegister federalRegister = new FederalRegister();
-        private Snapshot ofac = new Snapshot();
-        private OpenSanctions opensanctions = new OpenSanctions();
-        private Snapshot un = new Snapshot();
+        /** 航运/供应链垂直媒体的 RSS 新闻源（一个 Bean 一个源，见 RiskNewsCollectorConfig） */
+        private List<RssFeed> newsFeeds = new ArrayList<>();
     }
 
-    /** GDELT 2.0 DOC API：受限最严，1 请求 / 5 秒，需指数退避 */
+    /** RSS 新闻源：无国家字段、无严重度，全部靠正文推断 */
+    @Data
+    public static class RssFeed {
+        /** 源编码，必须与 risk_intel_source.source_code 一致 */
+        private String code;
+        /** 源名称（日志与列表展示） */
+        private String name;
+        /** RSS 地址 */
+        private String url;
+        private boolean enabled = true;
+        private long minIntervalMillis = 10_000;
+        /**
+         * 兜底事件类型：{@code EventTypeClassifier} 按关键词识别不出时用这个。
+         * <p>⚠️ 保持中性（OTHER）。若按媒体内容设成具体类型（如港口拥堵），
+         * 等于把所有未识别新闻都打成该类型 —— 实测会把「波罗的海交易所主席致辞」
+         * 「再保险安排」都标成港口拥堵。
+         */
+        private RiskEventType fallbackType = RiskEventType.OTHER;
+    }
+
+    /** GDELT 2.0 DOC API（对出口 IP 有未公开配额，见下） */
     @Data
     public static class Gdelt {
         private boolean enabled = true;
@@ -90,6 +108,19 @@ public class RiskIntelProperties {
         private String timespan = "1d";
         /** 检索式（GDELT DOC 语法，多个关键词用 OR 连接） */
         private String query;
+
+        /**
+         * 单轮最大尝试次数（含首次），为空则沿用 {@link Http#getMaxAttempts()}
+         * <p>
+         * GDELT 对出口 IP 有未公开的请求配额，用超后长时间 429（静默 6 分钟也不恢复），
+         * 重试只会更快耗尽配额、并不能提高成功率。因此默认配成 1：单轮只打一次，
+         * 失败就交给下一个 15 分钟周期。
+         */
+        private Integer maxAttempts;
+        /** 退避起始间隔（毫秒），为空则沿用 {@link Http#getBackoffBaseMillis()} */
+        private Long backoffBaseMillis;
+        /** 退避封顶间隔（毫秒），为空则沿用 {@link Http#getBackoffMaxMillis()} */
+        private Long backoffMaxMillis;
     }
 
     /** 结构最简单的一类源：一个地址、一种解析 */
@@ -116,30 +147,5 @@ public class RiskIntelProperties {
         private List<String> types = new ArrayList<>();
     }
 
-    /** 全量名单快照类源（OFAC SDN CSV、UN 安理会 consolidated XML） */
-    @Data
-    public static class Snapshot {
-        private boolean enabled = true;
-        private String url;
-        private long minIntervalMillis = 10_000;
-        /**
-         * 单轮最多转成事件的条数（0 = 不限制）。
-         * <p>名单首轮是全量回填，限流可按需下调；被截断的条数会打日志，不会静默丢弃。
-         */
-        private int maxRecordsPerRun = 0;
-    }
 
-    /** OpenSanctions datasets：先读 index.json 判版本，版本未变不重复下载 70MB 全量 CSV */
-    @Data
-    public static class OpenSanctions {
-        private boolean enabled = true;
-        /** 数据集索引（含最新 version 与各资源地址） */
-        private String indexUrl;
-        /** resources 里 targets.simple.csv 的资源名 */
-        private String targetResource = "targets.simple.csv";
-        private long minIntervalMillis = 10_000;
-        /** 没有上次游标时，只回看最近 N 天的变更 */
-        private int changeLookbackDays = 3;
-        private int maxRecordsPerRun = 0;
-    }
 }

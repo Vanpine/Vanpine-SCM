@@ -305,10 +305,20 @@
         WHERE contract_id = #{contractId} AND is_deleted = 0
     </select>
 
-    <!-- 按合同取当前最大批次号（拆批时据此生成下一批），无记录返回 0 -->
+    <!--
+      按合同取当前最大批次号（建单/拆批时据此生成下一批），无记录返回 0。
+      ⚠️ 必须是加锁读（FOR UPDATE），不能改成普通 SELECT：
+         这是「查最大值 + 1 再插入」的读-改-写。调用方事务在做这一句之前通常已经执行过
+         别的 SELECT（如 sumQuantityByContract / selectById），InnoDB REPEATABLE READ
+         的读视图在那时就被固定了 —— 此时即使持有分布式锁，普通 SELECT 读到的仍是旧快照，
+         看不到锁前一个事务刚提交的批次号，两个请求照样拿到同一个号。
+         加锁读（当前读）总是读最新已提交版本，才能拿到正确的最大值。
+      索引：idx_contract_batch(contract_id, batch_no) 做范围扫描。
+    -->
     <select id="selectMaxBatchNo" resultType="int">
         SELECT COALESCE(MAX(batch_no), 0) FROM delivery
         WHERE contract_id = #{contractId} AND is_deleted = 0
+        FOR UPDATE
     </select>
 
     <!-- 按合同汇总累计已发数量，排除当前批（当前批本次发货量由调用方单独累加） -->

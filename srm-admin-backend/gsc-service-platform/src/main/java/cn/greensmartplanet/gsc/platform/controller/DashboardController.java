@@ -20,6 +20,10 @@ import java.util.Map;
  * <p>
  * 本域计数本地查，询盘/合同与交付/超期计数经 Feign 聚合 trade/delivery，
  * 前端 /api/admin/dashboard 零改动。
+ * <p>
+ * ⚠️ 角色只认登录态：此前角色由前端 query 参数传入且后端不校验，
+ * 任意登录用户改一个参数就能看到超管视角（全平台租户数、合同总数）。
+ * 现在角色一律从 JWT 的角色声明推导，前端传什么都不作数。
  *
  * @author gsc
  */
@@ -31,14 +35,14 @@ public class DashboardController {
 
     private final DashboardService dashboardService;
 
-    /** 获取工作台数据（按角色返回 stats/todos/recentActivities + 全员可见的 riskIntel） */
+    /** 获取工作台数据（按登录用户角色返回 stats/todos/recentActivities + 全员可见的 riskIntel） */
     @Operation(summary = "工作台统计")
     @GetMapping
     public R<Map<String, Object>> getDashboard(
-            @Parameter(description = "角色标识") @RequestParam(required = false) String role,
             @Parameter(description = "地缘风险地图窗口（小时）：24/168/720，默认 24")
             @RequestParam(required = false) Integer riskHours,
             @AuthenticationPrincipal JwtUserDetails user) {
-        return R.ok(dashboardService.getDashboard(user.getTenantId(), role, riskHours));
+        // 角色取 JWT 里已验签的角色声明，不接受任何前端传值（防止改参数越权）
+        return R.ok(dashboardService.getDashboard(user.getTenantId(), user.getRoles(), riskHours));
     }
 }

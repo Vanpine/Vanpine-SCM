@@ -1,8 +1,9 @@
 package cn.greensmartplanet.gsc.delivery.service.impl;
 
 import cn.greensmartplanet.gsc.api.delivery.dto.DeliveryStatsDTO;
-import cn.greensmartplanet.gsc.delivery.mapper.DeliveryStatsMapper;
 import cn.greensmartplanet.gsc.delivery.enums.DeliveryStatus;
+import cn.greensmartplanet.gsc.delivery.mapper.DeliveryStatsMapper;
+import cn.greensmartplanet.gsc.delivery.projection.DeliveryDashboardStatsRow;
 import cn.greensmartplanet.gsc.delivery.service.DeliveryStatsService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -35,17 +36,22 @@ public class DeliveryStatsServiceImpl implements DeliveryStatsService {
     /** 工作台交付/超期计数（采购+供应两视角，BFF 按角色取用对应字段） */
     @Override
     public DeliveryStatsDTO getDashboardStats(Long tenantId) {
-        // 1. 一次查齐 6 项计数（采购/供应双视角 + 3 项超期），BFF 按角色取用对应字段
+        // 1. 一次往返查齐 6 项计数（采购/供应双视角 + 3 项超期）。
+        //    原来是 6 次独立查询，跨地域连库时每次往返约 37ms，光本域就要 220ms。
+        DeliveryDashboardStatsRow row = statsMapper.selectDashboardStats(
+                tenantId, DELIVERY_TO_RECEIVE, DELIVERY_TO_ACCEPT, DELIVERY_TO_SHIP, DELIVERY_OVERDUE_DAYS);
+
+        // 2. 投影行 → 跨服务契约 DTO（字段一一对应，不做任何加工，保证数字口径不变）
         return DeliveryStatsDTO.builder()
-                // 1a. 采购方：待收货（shipped）/待验收（received）
-                .deliveryBuyerToReceive(statsMapper.countDeliveryByBuyer(tenantId, DELIVERY_TO_RECEIVE))
-                .deliveryBuyerToAccept(statsMapper.countDeliveryByBuyer(tenantId, DELIVERY_TO_ACCEPT))
-                // 1b. 供应方：待发货（pending_shipment/returned）
-                .deliverySupplierToShip(statsMapper.countDeliveryBySupplier(tenantId, DELIVERY_TO_SHIP))
-                // 1c. 超期项：未发货（过约定交期）/未收货、未验收（超 3 天）
-                .overdueUnshipped(statsMapper.countOverdueUnshipped(tenantId))
-                .overdueUnreceived(statsMapper.countOverdueUnreceived(tenantId, DELIVERY_OVERDUE_DAYS))
-                .overdueUnaccepted(statsMapper.countOverdueUnaccepted(tenantId, DELIVERY_OVERDUE_DAYS))
+                // 2a. 采购方：待收货 / 待验收
+                .deliveryBuyerToReceive(row.getDeliveryBuyerToReceive())
+                .deliveryBuyerToAccept(row.getDeliveryBuyerToAccept())
+                // 2b. 供应方：待发货
+                .deliverySupplierToShip(row.getDeliverySupplierToShip())
+                // 2c. 超期项：未发货（过约定交期）/ 未收货、未验收（超 3 天）
+                .overdueUnshipped(row.getOverdueUnshipped())
+                .overdueUnreceived(row.getOverdueUnreceived())
+                .overdueUnaccepted(row.getOverdueUnaccepted())
                 .build();
     }
 }

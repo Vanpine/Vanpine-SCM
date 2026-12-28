@@ -61,14 +61,28 @@
         </foreach>
     </insert>
 
-    <!-- 去重候选：窗口内的主事件（MERGED/DISCARDED 不参与再合并，避免链式归并） -->
+    <!--
+      去重候选：窗口内的主事件（MERGED/DISCARDED 不参与再合并，避免链式归并）
+      ⚠️ 两条排除规则都是实测踩出来的：
+      1) 排除同源（source_id 相同）—— 相似合并是为了处理「同一件事被不同源重复报道」，
+         同源内的真重复由 external_id 唯一键幂等挡掉。放开同源比较会把措辞相似但无关的条目
+         错误归并：Federal Register 101 条里 82 条被误合并（NYSE National / NYSE Arca /
+         Nasdaq PHLX 是不同交易所的不同文件，只是样板前缀相似）。
+      2) 排除名单类源（source_type = 'SANCTION'）—— 名单条目是「登记项」不是「事件」，
+         且实体名往往很短（如 "RA KY'ONG-SU"），SimHash 对短文本的区分度极差，
+         会把毫无关系的政策文档合并进来。
+    -->
     <select id="selectRecentForDedup" resultMap="BaseResultMap">
-        SELECT id, tenant_id, source_id, dedup_hash, event_type, published_at, fetched_at, status
-        FROM risk_intel_event
-        WHERE fetched_at &gt;= #{since}
-          AND status IN ('RAW', 'NORMALIZED')
-          AND is_deleted = 0
-        ORDER BY id DESC
+        SELECT e.id, e.tenant_id, e.source_id, e.dedup_hash, e.event_type,
+               e.published_at, e.fetched_at, e.status
+        FROM risk_intel_event e
+        JOIN risk_intel_source s ON s.id = e.source_id
+        WHERE e.fetched_at &gt;= #{since}
+          AND e.status IN ('RAW', 'NORMALIZED')
+          AND e.is_deleted = 0
+          AND e.source_id &lt;&gt; #{sourceId}
+          AND s.source_type &lt;&gt; 'SANCTION'
+        ORDER BY e.id DESC
         LIMIT #{limit}
     </select>
 
@@ -101,6 +115,15 @@
         </if>
         <if test="keyword != null and keyword != ''">
             AND (e.title LIKE CONCAT('%', #{keyword}, '%') OR e.summary LIKE CONCAT('%', #{keyword}, '%'))
+        </if>
+        <!--
+          数据源过滤：各源量级差两个数量级（OFAC 制裁名单 1.9 万条 vs Federal Register 19 条），
+          不按源筛的话「制裁名单条目」会把真正的风险事件完全淹没。
+          依赖调用方 LEFT JOIN 了 risk_intel_source（计数与取页两处都必须带上同一 join，
+          否则条件不成立会导致总数与实际记录数不一致、分页器页码错乱）。
+        -->
+        <if test="sourceCode != null and sourceCode != ''">
+            AND s.source_code = #{sourceCode}
         </if>
         <!--
           国家过滤：工作台地图点击某个国家后下钻到该国事件列表。
@@ -144,11 +167,34 @@
         LIMIT #{limit} OFFSET #{offset}
     </select>
 
-    <!-- 列表页总数：条件必须与 selectPageForAdmin 完全一致 -->
+    <!-- 列表页总数：条件必须与 selectPageForAdmin 完全一致（含 join，否则 sourceCode 过滤不成立） -->
     <select id="countForAdmin" resultType="long">
         SELECT COUNT(*)
         FROM risk_intel_event e
+        LEFT JOIN risk_intel_source s ON s.id = e.source_id
         <include refid="Admin_Filter"/>
+    </select>
+
+    <!--
+      数据源选项：连表统计每个源在库里的可用事件数。
+      用 LEFT JOIN 从 source 侧出发，采集失败/暂无数据的源也会返回（eventCount = 0），
+      前端能显式标成「无数据」，比让它从下拉里消失更容易排查。
+      ⚠️ 只列 enabled = 1 的源：已下线的制裁名单类源（ofac/un/opensanctions）保留了历史行
+         以便审计回溯，但不应该再出现在筛选下拉里。
+    -->
+    <select id="selectSourceCounts" resultType="cn.greensmartplanet.gsc.risk.projection.SourceCountRow">
+        SELECT s.source_code                     AS sourceCode,
+               s.source_name                     AS sourceName,
+               COUNT(e.id)                       AS eventCount
+        FROM risk_intel_source s
+        LEFT JOIN risk_intel_event e
+               ON e.source_id = s.id
+              AND e.is_deleted = 0
+              AND e.status IN ('RAW', 'NORMALIZED')
+        WHERE s.enabled = 1
+          AND s.is_deleted = 0
+        GROUP BY s.id, s.source_code, s.source_name
+        ORDER BY eventCount DESC, s.id ASC
     </select>
 
     <!--
@@ -192,9 +238,11 @@
     </select>
 
     <!--
-      工作台事件流：最新 N 条。
+      工作台事件流：窗口内最新 N 条。
       索引：idx_published_at 反向扫描 + LIMIT，无 filesort。
       countries 带出来供 Service 推导中文国家名（SQL 不做 JSON 解析，保持简单）。
+      ⚠️ 必须带 published_at 窗口条件：前端空态文案写的是「当前窗口内暂无风险事件」，
+         之前漏了这个条件，30 天窗口下也会把几个月前的旧事件当成「最新」推给用户。
     -->
     <select id="selectLatestBrief" resultType="cn.greensmartplanet.gsc.risk.projection.LatestEventRow">
         SELECT e.id             AS id,
@@ -207,6 +255,7 @@
         FROM risk_intel_event e
         WHERE e.status IN ('RAW', 'NORMALIZED')
           AND e.is_deleted = 0
+          AND e.published_at &gt;= #{since}
         ORDER BY e.published_at DESC
         LIMIT #{limit}
     </select>

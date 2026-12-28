@@ -16,22 +16,28 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.data.redis.RedisConnectionFailureException;
+import org.springframework.data.redis.core.RedisTemplate;
+import org.springframework.data.redis.core.ValueOperations;
 
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * 工作台概览：国家归一合并、统计口径、窗口与条数收敛、空数据兜底。
+ * 工作台概览：国家归一合并、统计口径、窗口与条数收敛、空数据兜底、Redis 缓存命中与故障降级。
  */
 @ExtendWith(MockitoExtension.class)
 class RiskIntelOverviewServiceTest {
@@ -41,13 +47,19 @@ class RiskIntelOverviewServiceTest {
 
     @Mock
     private RiskIntelEventMapper eventMapper;
+    @Mock
+    private RedisTemplate<String, Object> redisTemplate;
+    @Mock
+    private ValueOperations<String, Object> valueOps;
 
     private final ObjectMapper objectMapper = new ObjectMapper();
     private RiskIntelOverviewService service;
 
     @BeforeEach
     void setUp() {
-        service = new RiskIntelOverviewService(eventMapper, objectMapper);
+        // 每个用例都会经过缓存读取；默认未命中（get 返回 null），走原有回源逻辑
+        when(redisTemplate.opsForValue()).thenReturn(valueOps);
+        service = new RiskIntelOverviewService(eventMapper, objectMapper, redisTemplate);
     }
 
     @Test
@@ -62,7 +74,7 @@ class RiskIntelOverviewServiceTest {
                 countryRow("CN", 2, 60, 0),
                 countryRow("中国", 1, 90, 1)));
         when(eventMapper.countByTypeSince(any())).thenReturn(List.of(typeRow("POLICY", 4)));
-        when(eventMapper.selectLatestBrief(anyInt())).thenReturn(List.of());
+        when(eventMapper.selectLatestBrief(any(), anyInt())).thenReturn(List.of());
 
         RiskIntelOverviewDTO result = service.overview(24, 8);
 
@@ -83,7 +95,7 @@ class RiskIntelOverviewServiceTest {
                 countryRow("China", 2, 70, 0),
                 countryRow("Atlantis", 9, 100, 9)));
         when(eventMapper.countByTypeSince(any())).thenReturn(List.of());
-        when(eventMapper.selectLatestBrief(anyInt())).thenReturn(List.of());
+        when(eventMapper.selectLatestBrief(any(), anyInt())).thenReturn(List.of());
 
         RiskIntelOverviewDTO result = service.overview(24, 8);
 
@@ -99,7 +111,7 @@ class RiskIntelOverviewServiceTest {
                 countryRow("China", 1, 90, 1),
                 countryRow("United States", 8, 60, 0)));
         when(eventMapper.countByTypeSince(any())).thenReturn(List.of());
-        when(eventMapper.selectLatestBrief(anyInt())).thenReturn(List.of());
+        when(eventMapper.selectLatestBrief(any(), anyInt())).thenReturn(List.of());
 
         List<RiskIntelCountryRiskDTO> countries = service.overview(24, 8).getCountries();
 
@@ -112,7 +124,7 @@ class RiskIntelOverviewServiceTest {
     void overview_emptyData() {
         when(eventMapper.selectCountryRisk(any(), anyInt())).thenReturn(List.of());
         when(eventMapper.countByTypeSince(any())).thenReturn(List.of());
-        when(eventMapper.selectLatestBrief(anyInt())).thenReturn(List.of());
+        when(eventMapper.selectLatestBrief(any(), anyInt())).thenReturn(List.of());
 
         RiskIntelOverviewDTO result = service.overview(24, 8);
 
@@ -130,7 +142,7 @@ class RiskIntelOverviewServiceTest {
     void overview_normalizesWindow() {
         when(eventMapper.selectCountryRisk(any(), anyInt())).thenReturn(List.of());
         when(eventMapper.countByTypeSince(any())).thenReturn(List.of());
-        when(eventMapper.selectLatestBrief(anyInt())).thenReturn(List.of());
+        when(eventMapper.selectLatestBrief(any(), anyInt())).thenReturn(List.of());
 
         ArgumentCaptor<LocalDateTime> sinceCaptor = ArgumentCaptor.forClass(LocalDateTime.class);
         service.overview(999, 8);
@@ -145,12 +157,12 @@ class RiskIntelOverviewServiceTest {
     void overview_acceptsAllowedWindowAndClampsTop() {
         when(eventMapper.selectCountryRisk(any(), anyInt())).thenReturn(List.of());
         when(eventMapper.countByTypeSince(any())).thenReturn(List.of());
-        when(eventMapper.selectLatestBrief(anyInt())).thenReturn(List.of());
+        when(eventMapper.selectLatestBrief(any(), anyInt())).thenReturn(List.of());
 
         ArgumentCaptor<LocalDateTime> sinceCaptor = ArgumentCaptor.forClass(LocalDateTime.class);
         service.overview(720, 999);
         verify(eventMapper).countDistinctSourceSince(sinceCaptor.capture());
-        verify(eventMapper).selectLatestBrief(50);
+        verify(eventMapper).selectLatestBrief(any(), eq(50));
 
         long hours = Duration.between(sinceCaptor.getValue(), LocalDateTime.now()).toHours();
         assertEquals(720, hours);
@@ -169,11 +181,11 @@ class RiskIntelOverviewServiceTest {
 
         when(eventMapper.selectCountryRisk(any(), anyInt())).thenReturn(List.of());
         when(eventMapper.countByTypeSince(any())).thenReturn(List.of());
-        when(eventMapper.selectLatestBrief(anyInt())).thenReturn(List.of(row));
+        when(eventMapper.selectLatestBrief(any(), anyInt())).thenReturn(List.of(row));
 
         RiskIntelOverviewDTO result = service.overview(24, 0);
 
-        verify(eventMapper).selectLatestBrief(8);
+        verify(eventMapper).selectLatestBrief(any(), eq(8));
         RiskIntelEventBriefDTO brief = result.getLatest().get(0);
         assertEquals("1234567890123456789", brief.getId());
         assertEquals(88, brief.getSeverity());
@@ -194,7 +206,7 @@ class RiskIntelOverviewServiceTest {
 
         when(eventMapper.selectCountryRisk(any(), anyInt())).thenReturn(List.of());
         when(eventMapper.countByTypeSince(any())).thenReturn(List.of());
-        when(eventMapper.selectLatestBrief(anyInt())).thenReturn(List.of(row));
+        when(eventMapper.selectLatestBrief(any(), anyInt())).thenReturn(List.of(row));
 
         assertNull(service.overview(24, 8).getLatest().get(0).getCountryNameZh());
     }
@@ -208,12 +220,73 @@ class RiskIntelOverviewServiceTest {
 
         when(eventMapper.selectCountryRisk(any(), anyInt())).thenReturn(List.of());
         when(eventMapper.countByTypeSince(any())).thenReturn(List.of(row));
-        when(eventMapper.selectLatestBrief(anyInt())).thenReturn(List.of());
+        when(eventMapper.selectLatestBrief(any(), anyInt())).thenReturn(List.of());
 
         RiskIntelTypeCountDTO type = service.overview(24, 8).getTypes().get(0);
 
         assertEquals("OTHER", type.getEventType());
         assertEquals(0, type.getCount());
+    }
+
+    @Test
+    @DisplayName("事件流与地图用同一个时间窗口（否则空态文案「当前窗口内暂无事件」与数据对不上）")
+    void overview_latestUsesSameWindowAsMap() {
+        when(eventMapper.selectCountryRisk(any(), anyInt())).thenReturn(List.of());
+        when(eventMapper.countByTypeSince(any())).thenReturn(List.of());
+        when(eventMapper.selectLatestBrief(any(), anyInt())).thenReturn(List.of());
+
+        ArgumentCaptor<LocalDateTime> mapSince = ArgumentCaptor.forClass(LocalDateTime.class);
+        ArgumentCaptor<LocalDateTime> latestSince = ArgumentCaptor.forClass(LocalDateTime.class);
+
+        service.overview(24, 8);
+
+        verify(eventMapper).selectCountryRisk(mapSince.capture(), anyInt());
+        verify(eventMapper).selectLatestBrief(latestSince.capture(), anyInt());
+        assertEquals(mapSince.getValue(), latestSince.getValue(), "事件流窗口必须与地图窗口完全一致");
+    }
+
+    @Test
+    @DisplayName("缓存命中：直接返回缓存值，一次数据库都不查")
+    void overview_cacheHit_skipsDatabase() {
+        RiskIntelOverviewDTO cached = RiskIntelOverviewDTO.builder().highSeverity24h(7).build();
+        when(valueOps.get("risk:intel:overview:24:8")).thenReturn(cached);
+
+        RiskIntelOverviewDTO result = service.overview(24, 8);
+
+        assertEquals(7, result.getHighSeverity24h());
+        verify(eventMapper, never()).selectCountryRisk(any(), anyInt());
+        verify(eventMapper, never()).selectLatestBrief(any(), anyInt());
+        verify(eventMapper, never()).countByTypeSince(any());
+    }
+
+    @Test
+    @DisplayName("缓存未命中：回源后写回缓存（带 TTL），窗口/条数收敛后用收敛值作 key")
+    void overview_cacheMiss_loadsThenWritesBack() {
+        when(valueOps.get(anyString())).thenReturn(null);
+        when(eventMapper.selectCountryRisk(any(), anyInt())).thenReturn(List.of());
+        when(eventMapper.countByTypeSince(any())).thenReturn(List.of());
+        when(eventMapper.selectLatestBrief(any(), anyInt())).thenReturn(List.of());
+
+        // 非法窗口 999 → 收敛为默认 24；条数 999 → 收敛到上限 50。缓存 key 必须用收敛后的值，
+        // 否则同一个 24 小时视图会因为前端传的原始参数不同而分裂成多份缓存。
+        service.overview(999, 999);
+
+        verify(valueOps).get("risk:intel:overview:24:50");
+        verify(valueOps).set(eq("risk:intel:overview:24:50"), any(), eq(Duration.ofSeconds(60)));
+    }
+
+    @Test
+    @DisplayName("Redis 故障：缓存读失败不阻断，照常回源返回数据")
+    void overview_redisDown_fallsBackToDatabase() {
+        when(valueOps.get(anyString())).thenThrow(new RedisConnectionFailureException("redis down"));
+        when(eventMapper.selectCountryRisk(any(), anyInt())).thenReturn(List.of(countryRow("China", 2, 80, 1)));
+        when(eventMapper.countByTypeSince(any())).thenReturn(List.of());
+        when(eventMapper.selectLatestBrief(any(), anyInt())).thenReturn(List.of());
+
+        RiskIntelOverviewDTO result = service.overview(24, 8);
+
+        assertNotNull(result, "缓存故障时必须仍能返回数据");
+        assertEquals(1, result.getCountryCount());
     }
 
     private static CountryRiskRow countryRow(String raw, int eventCount, int maxSeverity, int highCount) {
