@@ -49,7 +49,7 @@ public class RiskIntelEventRow {
     /** 状态：RAW/NORMALIZED/MERGED/DISCARDED */
     private String status;
 
-    /** 来源编码（如 gdelt / ofac），联表 risk_intel_source 得到 */
+    /** 来源编码（如 gdelt / gdacs），联表 risk_intel_source 得到 */
     private String sourceCode;
 
     /** 来源中文名（如 GDACS 全球灾害预警 RSS），联表 risk_intel_source 得到 */

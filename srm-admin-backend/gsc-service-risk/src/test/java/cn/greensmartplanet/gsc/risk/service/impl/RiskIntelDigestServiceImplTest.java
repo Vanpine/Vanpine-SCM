@@ -1,7 +1,6 @@
-package cn.greensmartplanet.gsc.risk.digest;
+package cn.greensmartplanet.gsc.risk.service.impl;
 
 import cn.greensmartplanet.gsc.risk.config.RiskIntelProperties;
-import cn.greensmartplanet.gsc.risk.digest.impl.RiskIntelDigestServiceImpl;
 import cn.greensmartplanet.gsc.risk.entity.RiskIntelDigest;
 import cn.greensmartplanet.gsc.risk.entity.RiskIntelEvent;
 import cn.greensmartplanet.gsc.risk.enums.RiskEventType;

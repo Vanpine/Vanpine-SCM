@@ -1,4 +1,4 @@
-package cn.greensmartplanet.gsc.risk.support;
+package cn.greensmartplanet.gsc.risk.client;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;

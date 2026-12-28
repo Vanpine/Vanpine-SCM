@@ -1,4 +1,4 @@
-package cn.greensmartplanet.gsc.risk.support;
+package cn.greensmartplanet.gsc.risk.client;
 
 import java.util.function.LongConsumer;
 import java.util.function.LongSupplier;

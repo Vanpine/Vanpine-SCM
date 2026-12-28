@@ -1,7 +1,7 @@
 # gsc-service-risk · 地缘风险情报域（Phase 0）
 
-负责「外部地缘信号 → 事件入库 → 每日汇总」，服务端口 `3086`。
-本阶段**不对外暴露 HTTP 接口**（查询/订阅/推送/暴露映射在后续阶段随 `gsc-api-risk` 与前端一起接入）。
+负责「外部地缘信号 → 事件入库 → 每日汇总 + 查询/概览」，服务端口 `3086`。
+对外提供管理端查询接口 `/api/admin/risk-intel/**`，内部提供 `/internal/risk-intel/overview` 给工作台聚合。
 
 ```
 外部源 → 采集器（限频/退避/解析） → 入库服务（SimHash 合并 + 唯一键幂等）
@@ -34,7 +34,11 @@
 `risk_type`/`risk_status` 写法一致，新增枚举值不需要 `ALTER TABLE`）。
 相对 §7.1 新增两列：`merged_into_id`（相似合并指向的主事件）与 `tenant_id`（公共字段规范）。
 
-## 2. 六个免费数据源（均无需 key）
+## 2. 数据源（均无需 key）
+
+> 制裁名单类源（`ofac` / `opensanctions` / `un`）已于 2026-12-26 下线（见
+> `db/2026-12-26-risk-intel-disable-sanction-sources.sql`），现行采集为 GDELT、GDACS、
+> Federal Register 与三个 RSS 新闻源；下表保留历史记录。
 
 | 源编码 | 地址 | 周期 | 解析到的字段 |
 |---|---|---|---|
@@ -87,5 +91,5 @@ mvn -pl gsc-service-risk -am -DskipTests compile
 mvn -pl gsc-service-risk -am test
 ```
 
-单测覆盖：六源解析（本地样本）、SimHash 距离/索引、限频与指数退避、入库幂等与合并、
+单测覆盖：各采集器解析（本地样本）、SimHash 距离/索引、限频与指数退避、入库幂等与合并、
 日报统计与幂等落库、采集锁与失败隔离、`application.yml` 配置绑定自检。

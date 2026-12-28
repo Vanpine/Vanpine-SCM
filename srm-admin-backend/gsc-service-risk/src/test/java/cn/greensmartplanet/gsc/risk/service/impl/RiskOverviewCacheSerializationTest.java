@@ -1,4 +1,4 @@
-package cn.greensmartplanet.gsc.risk.service;
+package cn.greensmartplanet.gsc.risk.service.impl;
 
 import cn.greensmartplanet.gsc.api.risk.dto.RiskIntelCountryRiskDTO;
 import cn.greensmartplanet.gsc.api.risk.dto.RiskIntelEventBriefDTO;

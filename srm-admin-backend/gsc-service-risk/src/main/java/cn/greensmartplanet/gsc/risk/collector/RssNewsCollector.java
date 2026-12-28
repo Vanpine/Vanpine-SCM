@@ -5,7 +5,7 @@ import cn.greensmartplanet.gsc.risk.enums.RiskEventType;
 import cn.greensmartplanet.gsc.risk.support.CountryNormalizer;
 import cn.greensmartplanet.gsc.risk.support.EventTypeClassifier;
 import cn.greensmartplanet.gsc.risk.support.ExternalIds;
-import cn.greensmartplanet.gsc.risk.support.RiskIntelHttpClient;
+import cn.greensmartplanet.gsc.risk.client.RiskIntelHttpClient;
 import cn.greensmartplanet.gsc.risk.support.SeverityScorer;
 import cn.greensmartplanet.gsc.risk.support.Texts;
 import cn.greensmartplanet.gsc.risk.support.Times;
@@ -26,7 +26,7 @@ import java.util.List;
  * 返回，且都是供应链直接相关的垂直媒体。
  * <p>
  * 一个类服务多个源：每个源只是 URL 与兜底事件类型不同，复制成 N 个类没有价值。
- * 注册方式见 {@code RiskNewsCollectorConfig}（按配置批量产出 Bean，{@link #sourceCode()} 各不相同）。
+ * 由 {@code RiskIntelCollectServiceImpl} 按配置的 news-feeds 列表逐个装配（{@link #sourceCode()} 各不相同）。
  * <p>
  * ⚠️ RSS 没有国家字段，{@code countries} 由 {@link CountryNormalizer#scanCountries} 从
  * 标题+摘要里扫出来 —— 是启发式匹配，不做实体消歧，会有少量假阳性。

@@ -1,13 +1,16 @@
-package cn.greensmartplanet.gsc.risk.service;
+package cn.greensmartplanet.gsc.risk.service.impl;
 
 import cn.greensmartplanet.gsc.risk.collector.CollectedEvent;
 import cn.greensmartplanet.gsc.risk.collector.CollectorBatch;
 import cn.greensmartplanet.gsc.risk.collector.RiskEventCollector;
 import cn.greensmartplanet.gsc.risk.config.RiskIntelProperties;
 import cn.greensmartplanet.gsc.risk.entity.RiskIntelSource;
-import cn.greensmartplanet.gsc.risk.ingest.IngestSummary;
-import cn.greensmartplanet.gsc.risk.ingest.RiskIntelIngestService;
-import cn.greensmartplanet.gsc.risk.support.RiskIntelHttpClientFactory;
+import cn.greensmartplanet.gsc.risk.dto.IngestSummary;
+import cn.greensmartplanet.gsc.risk.service.RiskIntelCollectService;
+import cn.greensmartplanet.gsc.risk.service.RiskIntelIngestService;
+import cn.greensmartplanet.gsc.risk.service.RiskIntelSourceService;
+import cn.greensmartplanet.gsc.risk.support.RiskIntelAsyncRunner;
+import cn.greensmartplanet.gsc.risk.client.RiskIntelHttpClientFactory;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -49,6 +52,8 @@ class RiskIntelCollectServiceTest {
     private RiskIntelProperties properties;
     @Mock
     private RiskIntelHttpClientFactory httpClientFactory;
+    @Mock
+    private RiskIntelAsyncRunner asyncRunner;
 
     private RiskEventCollector collector;
     private RiskIntelCollectService collectService;
@@ -59,8 +64,9 @@ class RiskIntelCollectServiceTest {
         when(properties.getSources()).thenReturn(new RiskIntelProperties.Sources());
         collector = mock(RiskEventCollector.class);
         when(collector.sourceCode()).thenReturn("gdelt");
-        collectService = new RiskIntelCollectService(
-                List.of(collector), properties, httpClientFactory, sourceService, ingestService, stringRedisTemplate);
+        collectService = new RiskIntelCollectServiceImpl(
+                List.of(collector), properties, httpClientFactory, sourceService, ingestService,
+                asyncRunner, stringRedisTemplate);
     }
 
     @Test
@@ -152,8 +158,9 @@ class RiskIntelCollectServiceTest {
         when(duplicate.sourceCode()).thenReturn("gdelt");
 
         org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class,
-                () -> new RiskIntelCollectService(List.of(collector, duplicate),
-                        properties, httpClientFactory, sourceService, ingestService, stringRedisTemplate));
+                () -> new RiskIntelCollectServiceImpl(List.of(collector, duplicate),
+                        properties, httpClientFactory, sourceService, ingestService,
+                        asyncRunner, stringRedisTemplate));
     }
 
     @Test

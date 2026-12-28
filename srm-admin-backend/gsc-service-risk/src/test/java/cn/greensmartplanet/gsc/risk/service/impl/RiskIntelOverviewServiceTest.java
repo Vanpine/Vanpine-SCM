@@ -1,4 +1,4 @@
-package cn.greensmartplanet.gsc.risk.service;
+package cn.greensmartplanet.gsc.risk.service.impl;
 
 import cn.greensmartplanet.gsc.api.risk.dto.RiskIntelCountryRiskDTO;
 import cn.greensmartplanet.gsc.api.risk.dto.RiskIntelEventBriefDTO;
@@ -8,6 +8,7 @@ import cn.greensmartplanet.gsc.risk.mapper.RiskIntelEventMapper;
 import cn.greensmartplanet.gsc.risk.projection.CountryRiskRow;
 import cn.greensmartplanet.gsc.risk.projection.LatestEventRow;
 import cn.greensmartplanet.gsc.risk.projection.TypeCountRow;
+import cn.greensmartplanet.gsc.risk.service.RiskIntelOverviewService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -59,7 +60,7 @@ class RiskIntelOverviewServiceTest {
     void setUp() {
         // 每个用例都会经过缓存读取；默认未命中（get 返回 null），走原有回源逻辑
         when(redisTemplate.opsForValue()).thenReturn(valueOps);
-        service = new RiskIntelOverviewService(eventMapper, objectMapper, redisTemplate);
+        service = new RiskIntelOverviewServiceImpl(eventMapper, objectMapper, redisTemplate);
     }
 
     @Test

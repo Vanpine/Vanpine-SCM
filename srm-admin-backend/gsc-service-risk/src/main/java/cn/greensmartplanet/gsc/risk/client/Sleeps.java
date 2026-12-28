@@ -1,4 +1,4 @@
-package cn.greensmartplanet.gsc.risk.support;
+package cn.greensmartplanet.gsc.risk.client;
 
 /**
  * 休眠助手 —— 把受检的 {@link InterruptedException} 收敛为运行时异常

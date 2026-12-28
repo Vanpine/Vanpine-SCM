@@ -1,4 +1,4 @@
-package cn.greensmartplanet.gsc.risk.support;
+package cn.greensmartplanet.gsc.risk.client;
 
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.AfterEach;

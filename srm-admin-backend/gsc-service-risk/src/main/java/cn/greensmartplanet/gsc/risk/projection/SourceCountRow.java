@@ -15,7 +15,7 @@ import lombok.Data;
 @Data
 public class SourceCountRow {
 
-    /** 源编码：gdelt/gdacs/federal_register/ofac/opensanctions/un */
+    /** 源编码（risk_intel_source.source_code，如 gdelt/gdacs/federal_register） */
     private String sourceCode;
 
     /** 源名称 */

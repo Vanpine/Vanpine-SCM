@@ -1,6 +1,7 @@
-package cn.greensmartplanet.gsc.risk.ingest;
+package cn.greensmartplanet.gsc.risk.service;
 
 import cn.greensmartplanet.gsc.risk.collector.CollectedEvent;
+import cn.greensmartplanet.gsc.risk.dto.IngestSummary;
 import cn.greensmartplanet.gsc.risk.entity.RiskIntelSource;
 
 import java.util.List;

@@ -1,4 +1,4 @@
-package cn.greensmartplanet.gsc.risk.support;
+package cn.greensmartplanet.gsc.risk.client;
 
 import lombok.extern.slf4j.Slf4j;
 

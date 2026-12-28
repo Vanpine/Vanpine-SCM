@@ -34,7 +34,7 @@ public class RiskIntelSource {
     /** 租户ID，0=平台级公共源 */
     private Long tenantId;
 
-    /** 源编码（gdelt/gdacs/federal_register/ofac/opensanctions/un） */
+    /** 源编码（如 gdelt/gdacs/federal_register） */
     private String sourceCode;
 
     /** 源名称 */

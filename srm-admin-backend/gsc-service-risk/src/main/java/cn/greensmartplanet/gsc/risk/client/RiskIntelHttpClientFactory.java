@@ -1,4 +1,4 @@
-package cn.greensmartplanet.gsc.risk.support;
+package cn.greensmartplanet.gsc.risk.client;
 
 import cn.greensmartplanet.gsc.risk.config.RiskIntelProperties;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
@@ -10,8 +10,7 @@ import java.time.Duration;
 /**
  * 按源创建 HTTP 客户端（每个源一个：独立限频、独立超时）
  * <p>
- * 大文件源（OFAC 约 6MB、OpenSanctions 约 70MB）使用更长的读超时，
- * 避免全局读超时把正常下载截断成「采集失败」。
+ * 每个源独立请求工厂，超时互不影响，避免单个源的慢响应拖垮其它源。
  *
  * @author gsc
  */

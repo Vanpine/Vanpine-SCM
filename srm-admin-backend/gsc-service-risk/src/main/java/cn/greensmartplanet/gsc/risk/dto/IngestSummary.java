@@ -1,4 +1,4 @@
-package cn.greensmartplanet.gsc.risk.ingest;
+package cn.greensmartplanet.gsc.risk.dto;
 
 /**
  * 单轮入库统计（调度日志与单测断言共用口径）

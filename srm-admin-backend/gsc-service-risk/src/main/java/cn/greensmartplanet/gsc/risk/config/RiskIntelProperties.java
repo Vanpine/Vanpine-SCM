@@ -71,7 +71,7 @@ public class RiskIntelProperties {
         private Gdelt gdelt = new Gdelt();
         private Basic gdacs = new Basic();
         private FederalRegister federalRegister = new FederalRegister();
-        /** 航运/供应链垂直媒体的 RSS 新闻源（一个 Bean 一个源，见 RiskNewsCollectorConfig） */
+        /** 航运/供应链垂直媒体的 RSS 新闻源（由 RiskIntelCollectServiceImpl 按列表装配采集器） */
         private List<RssFeed> newsFeeds = new ArrayList<>();
     }
 

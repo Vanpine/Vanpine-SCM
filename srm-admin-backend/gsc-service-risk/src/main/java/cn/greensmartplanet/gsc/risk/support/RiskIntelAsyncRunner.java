@@ -11,7 +11,7 @@ import org.springframework.stereotype.Component;
  * 静默退化成同步执行</b>（CLAUDE.md §7.0 第 1 个坑）。把 {@code @Async} 方法放在独立 Bean 上，
  * 调用方经代理调用才真正异步。
  * <p>
- * 典型场景：手动触发地缘情报采集。OpenSanctions 全量 CSV 约 70MB、OFAC 约 6MB，
+ * 典型场景：手动触发地缘情报采集（多源顺序采一轮可能耗时数十秒），
  * 同步执行会打穿网关 response-timeout；异步后接口立即返回，采集在后台跑。
  * <p>
  * 线程池由框架 {@code AsyncExecutorConfig} 提供的 {@code gscAsyncExecutor} 统一管理，

@@ -1,7 +1,7 @@
 package cn.greensmartplanet.gsc.risk.scheduler;
 
 import cn.greensmartplanet.gsc.common.constant.SystemConstants;
-import cn.greensmartplanet.gsc.risk.digest.RiskIntelDigestService;
+import cn.greensmartplanet.gsc.risk.service.RiskIntelDigestService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.redis.core.StringRedisTemplate;

@@ -1,5 +1,6 @@
-package cn.greensmartplanet.gsc.risk.support;
+package cn.greensmartplanet.gsc.risk.client;
 
+import cn.greensmartplanet.gsc.risk.support.Texts;
 import org.springframework.web.client.RestClient;
 
 import java.io.IOException;

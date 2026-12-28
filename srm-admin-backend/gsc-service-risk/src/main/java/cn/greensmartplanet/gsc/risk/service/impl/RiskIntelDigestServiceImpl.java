@@ -1,13 +1,14 @@
-package cn.greensmartplanet.gsc.risk.digest.impl;
+package cn.greensmartplanet.gsc.risk.service.impl;
 
 import cn.greensmartplanet.gsc.risk.config.RiskIntelProperties;
-import cn.greensmartplanet.gsc.risk.digest.RiskIntelDigestService;
+import cn.greensmartplanet.gsc.risk.service.RiskIntelDigestService;
 import cn.greensmartplanet.gsc.risk.entity.RiskIntelDigest;
 import cn.greensmartplanet.gsc.risk.entity.RiskIntelEvent;
 import cn.greensmartplanet.gsc.risk.mapper.RiskIntelDigestMapper;
 import cn.greensmartplanet.gsc.risk.mapper.RiskIntelEventMapper;
 import cn.greensmartplanet.gsc.risk.support.JsonValues;
 import cn.greensmartplanet.gsc.risk.support.Texts;
+import cn.greensmartplanet.gsc.risk.vo.RiskIntelDigestVO;
 import com.baomidou.mybatisplus.core.toolkit.IdWorker;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
@@ -125,6 +126,14 @@ public class RiskIntelDigestServiceImpl implements RiskIntelDigestService {
         log.info("[日报][{}] 生成完成：事件 {} 条（HIGH {} / MEDIUM {} / LOW {}），数据源 {} 个",
                 date, events.size(), high, medium, low, sourceIds.size());
         return digest;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public RiskIntelDigestVO generateDigest(LocalDate date) {
+        // 未传日期默认昨天，与每日 08:30 定时任务口径一致
+        LocalDate target = date == null ? LocalDate.now().minusDays(1) : date;
+        return RiskIntelDigestVO.from(generateDaily(target));
     }
 
     /** 按事件类型计数，按数量倒序 */

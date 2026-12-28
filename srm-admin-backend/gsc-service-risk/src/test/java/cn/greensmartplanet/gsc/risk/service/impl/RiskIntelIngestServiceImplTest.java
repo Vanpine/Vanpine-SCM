@@ -1,11 +1,11 @@
-package cn.greensmartplanet.gsc.risk.ingest;
+package cn.greensmartplanet.gsc.risk.service.impl;
 
 import cn.greensmartplanet.gsc.risk.collector.CollectedEvent;
 import cn.greensmartplanet.gsc.risk.config.RiskIntelProperties;
+import cn.greensmartplanet.gsc.risk.dto.IngestSummary;
 import cn.greensmartplanet.gsc.risk.entity.RiskIntelEvent;
 import cn.greensmartplanet.gsc.risk.entity.RiskIntelSource;
 import cn.greensmartplanet.gsc.risk.enums.RiskEventType;
-import cn.greensmartplanet.gsc.risk.ingest.impl.RiskIntelIngestServiceImpl;
 import cn.greensmartplanet.gsc.risk.mapper.RiskIntelEventMapper;
 import cn.greensmartplanet.gsc.risk.support.SimHash;
 import com.fasterxml.jackson.databind.ObjectMapper;
