@@ -1,0 +1,179 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+    "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="cn.greensmartplanet.gsc.trade.mapper.OutboxEventMapper">
+
+    <resultMap id="BaseResultMap" type="cn.greensmartplanet.gsc.trade.entity.OutboxEvent">
+        <id column="id" property="id"/>
+        <result column="tenant_id" property="tenantId"/>
+        <result column="event_type" property="eventType"/>
+        <result column="biz_key" property="bizKey"/>
+        <result column="aggregate_id" property="aggregateId"/>
+        <result column="event_id" property="eventId"/>
+        <result column="payload" property="payload"/>
+        <result column="status" property="status"/>
+        <result column="retry_count" property="retryCount"/>
+        <result column="next_retry_time" property="nextRetryTime"/>
+        <result column="last_error" property="lastError"/>
+        <result column="sent_time" property="sentTime"/>
+        <result column="create_by" property="createBy"/>
+        <result column="create_time" property="createTime"/>
+        <result column="update_time" property="updateTime"/>
+        <result column="is_deleted" property="isDeleted"/>
+    </resultMap>
+
+    <!-- 事件表全量列 -->
+    <sql id="Base_Column_List">
+        id, tenant_id, event_type, biz_key, aggregate_id, event_id, payload,
+        status, retry_count, next_retry_time, last_error, sent_time,
+        create_by, create_time, update_time, is_deleted
+    </sql>
+
+    <!-- 写入待发送事件：唯一索引冲突时不做任何修改，返回 0 表示重复事件 -->
+    <insert id="insertOutbox">
+        INSERT INTO outbox_event (
+            id, tenant_id, event_type, biz_key, aggregate_id, event_id,
+            payload, status, retry_count, next_retry_time, create_by
+        ) VALUES (
+            #{id}, #{tenantId}, #{eventType}, #{bizKey}, #{aggregateId}, #{eventId},
+            #{payload}, #{status}, #{retryCount}, NOW(), #{createBy}
+        )
+        ON DUPLICATE KEY UPDATE id = id
+    </insert>
+
+    <!--
+      领取一批到期的待发送事件：
+      FOR UPDATE SKIP LOCKED —— 锁定本批行，其他实例并发扫描时自动跳过已锁行；
+      必须在事务内调用，锁随事务提交释放。
+    -->
+    <select id="selectClaimable" resultMap="BaseResultMap">
+        SELECT <include refid="Base_Column_List"/>
+        FROM outbox_event
+        WHERE status = 0 AND next_retry_time &lt;= NOW() AND is_deleted = 0
+        ORDER BY id ASC
+        LIMIT #{limit}
+        FOR UPDATE SKIP LOCKED
+    </select>
+
+    <!-- 领取成功：置为发送中（AND status = 0 为防御条件，正常由行锁保证） -->
+    <update id="claimByIds">
+        UPDATE outbox_event
+        SET status = 1, update_time = NOW()
+        WHERE id IN
+        <foreach collection="ids" item="id" open="(" close=")" separator=",">
+            #{id}
+        </foreach>
+        AND status = 0 AND is_deleted = 0
+    </update>
+
+    <!-- 发送成功：发送中 → 已发送，记录发送时间并清空失败原因 -->
+    <update id="markSent">
+        UPDATE outbox_event
+        SET status = 2, sent_time = NOW(), last_error = NULL, update_time = NOW()
+        WHERE id = #{id} AND status = 1 AND is_deleted = 0
+    </update>
+
+    <!--
+      发送失败：重试次数 +1，未达上限回到待发送并写入退避后的下次发送时间，
+      达到上限进入失败终态（status=3）。
+      注意 SET 按顺序求值：status 必须在 retry_count 自增前求值，否则判定提前一次。
+    -->
+    <update id="markFailed">
+        UPDATE outbox_event
+        SET status = IF(retry_count + 1 &gt;= #{maxRetry}, 3, 0),
+            retry_count = retry_count + 1,
+            next_retry_time = DATE_ADD(NOW(), INTERVAL #{backoffSeconds} SECOND),
+            last_error = #{lastError},
+            update_time = NOW()
+        WHERE id = #{id} AND status = 1 AND is_deleted = 0
+    </update>
+
+    <!-- 释放未尝试发送的领取记录：发送中 → 待发送，不计重试次数 -->
+    <update id="releaseClaim">
+        UPDATE outbox_event
+        SET status = 0, update_time = NOW()
+        WHERE id IN
+        <foreach collection="ids" item="id" open="(" close=")" separator=",">
+            #{id}
+        </foreach>
+        AND status = 1 AND is_deleted = 0
+    </update>
+
+    <!-- 回收卡死的发送中记录：按一次重试计入，超上限同样进入失败终态 -->
+    <update id="recoverStuck">
+        UPDATE outbox_event
+        SET status = IF(retry_count + 1 &gt;= #{maxRetry}, 3, 0),
+            retry_count = retry_count + 1,
+            next_retry_time = NOW(),
+            last_error = #{lastError},
+            update_time = NOW()
+        WHERE status = 1 AND is_deleted = 0
+          AND update_time &lt; DATE_SUB(NOW(), INTERVAL #{stuckSeconds} SECOND)
+    </update>
+
+    <!-- 清理超期的已发送事件（物理删除，分批执行避免长事务/锁表） -->
+    <delete id="deleteSentBefore">
+        DELETE FROM outbox_event
+        WHERE status = 2 AND is_deleted = 0
+          AND sent_time &lt; DATE_SUB(NOW(), INTERVAL #{retentionDays} DAY)
+        LIMIT #{limit}
+    </delete>
+
+    <!-- 运维分页查询（状态/类型/业务键过滤，id 倒序） -->
+    <select id="selectPage" resultMap="BaseResultMap">
+        SELECT <include refid="Base_Column_List"/>
+        FROM outbox_event
+        WHERE is_deleted = 0
+        <if test="status != null">
+            AND status = #{status}
+        </if>
+        <if test="eventType != null and eventType != ''">
+            AND event_type = #{eventType}
+        </if>
+        <if test="bizKey != null and bizKey != ''">
+            AND biz_key = #{bizKey}
+        </if>
+        ORDER BY id DESC
+        LIMIT #{offset}, #{limit}
+    </select>
+
+    <!-- 运维分页总数（过滤条件与 selectPage 保持一致） -->
+    <select id="countPage" resultType="long">
+        SELECT COUNT(*)
+        FROM outbox_event
+        WHERE is_deleted = 0
+        <if test="status != null">
+            AND status = #{status}
+        </if>
+        <if test="eventType != null and eventType != ''">
+            AND event_type = #{eventType}
+        </if>
+        <if test="bizKey != null and bizKey != ''">
+            AND biz_key = #{bizKey}
+        </if>
+    </select>
+
+    <!--
+      各状态计数 + 待发送最老事件创建时间/年龄（运营统计与告警共用）。
+      用标量子查询而非整表 GROUP BY：每个子查询都能命中 idx_scan 的 status 前缀，
+      避免每 5 秒扫描任务告警统计时全表扫描。
+    -->
+    <select id="selectStats" resultType="cn.greensmartplanet.gsc.trade.projection.OutboxStatsRow">
+        SELECT
+            (SELECT COUNT(*) FROM outbox_event WHERE status = 0 AND is_deleted = 0) AS pendingCount,
+            (SELECT COUNT(*) FROM outbox_event WHERE status = 1 AND is_deleted = 0) AS sendingCount,
+            (SELECT COUNT(*) FROM outbox_event WHERE status = 2 AND is_deleted = 0) AS sentCount,
+            (SELECT COUNT(*) FROM outbox_event WHERE status = 3 AND is_deleted = 0) AS failedCount,
+            (SELECT MIN(create_time) FROM outbox_event WHERE status = 0 AND is_deleted = 0) AS oldestPendingTime,
+            (SELECT TIMESTAMPDIFF(SECOND, MIN(create_time), NOW()) FROM outbox_event
+              WHERE status = 0 AND is_deleted = 0) AS oldestPendingSeconds
+    </select>
+
+    <!-- 人工重放：仅失败终态可重放，重置为待发送并清空重试计数/上次失败原因 -->
+    <update id="replayFailed">
+        UPDATE outbox_event
+        SET status = 0, retry_count = 0, next_retry_time = NOW(),
+            last_error = NULL, update_time = NOW()
+        WHERE id = #{id} AND status = 3 AND is_deleted = 0
+    </update>
+</mapper>

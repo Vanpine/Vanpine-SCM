@@ -142,6 +142,8 @@ public enum ErrorCode {
     PROCUREMENT_AWARD_QUANTITY_REQUIRED(11032, "授标数量必须大于0"),
     PROCUREMENT_CONTRACT_HAS_PENDING_DELIVERY(11033, "合同存在未验收的交付单，请全部验收后再完成"),
     PROCUREMENT_CONTRACT_BATCH_SUM_MISMATCH(11034, "各批数量之和必须等于合同总量"),
+    OUTBOX_EVENT_NOT_FOUND(11038, "消息事件不存在"),
+    OUTBOX_REPLAY_STATUS_INVALID(11039, "仅失败终态的消息事件可重放"),
 
     // ==================== 站内消息 12xxx ====================
     NOTIFICATION_NOT_FOUND(12001, "通知不存在"),

@@ -1,25 +1,26 @@
 package cn.greensmartplanet.gsc.trade.mq.producer;
 
 import cn.greensmartplanet.gsc.common.event.ContractConfirmedPayload;
-import cn.greensmartplanet.gsc.trade.entity.Contract;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.amqp.core.MessageDeliveryMode;
 import org.springframework.amqp.core.MessagePostProcessor;
+import org.springframework.amqp.core.ReturnedMessage;
+import org.springframework.amqp.rabbit.connection.CorrelationData;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.stereotype.Component;
 
-import java.util.UUID;
+import java.util.concurrent.TimeUnit;
 
 /**
- * 合同确认发布器 — RabbitTemplate 原生发送 gsc-contract-confirmed，交付域消费建第 1 批交付单
+ * 合同确认发布器 — 由 Outbox 扫描任务调用，把合同已签署事件投递到 gsc-contract-confirmed
  * <p>
- * 合同签署（signed）后发布事件，交付域 ContractConfirmedConsumer 消费建单。
- * 幂等：messageId 贴 UUID（RabbitMQ 原生属性）+ 消费侧按 contract_id 查重（createFromContract 内部幂等），
- * 消息重放不重复建单。
+ * 与旧实现的关键差异：发送失败必须抛异常给调用方（Outbox 扫描任务），由它按退避重试或进入失败终态；
+ * 不能再 catch 后只打日志，否则事件会静默丢失。
  * <p>
- * 发送失败仅记日志：合同建单的最终一致由交付域兜底（Feign 重查合同状态），
- * 消息落盘由 publisher confirm（yml 配置）确认。
+ * 发送确认：等待 broker 的 publisher confirm（ack=true 才算成功）+ 检查 mandatory 退回
+ * （消息到了交换机但没有队列接收时，broker 会退回消息，此时 confirm 仍是 ack，必须额外判定）。
+ * messageId 使用 Outbox 的稳定 eventId，重试/重放时不变，消费端据此幂等。
  *
  * @author gsc
  */
@@ -33,35 +34,50 @@ public class ContractConfirmedPublisher {
     /** 路由键：固定合同路由，消费队列按此绑定 */
     public static final String ROUTING_KEY = "contract";
 
+    /** 等待 broker 发送确认的超时（秒）：超时视为本次发送失败，由 Outbox 退避重试 */
+    private static final long CONFIRM_TIMEOUT_SECONDS = 3L;
+
     private final RabbitTemplate rabbitTemplate;
 
     /**
-     * 发布合同确认事件（交付域消费建交付单）
+     * 投递合同确认事件（阻塞等待 broker 确认）
      *
-     * @param contract 已签署合同实体
+     * @param messageId 消息ID（Outbox 稳定 eventId，重试不变）
+     * @param payload   合同确认载荷
+     * @throws IllegalStateException 发送异常、broker 未确认、消息未路由到队列或等待被中断
      */
-    public void publish(Contract contract) {
-        // 实体 → 载荷：契约字段一一对应（金额/数量/交付条款等）
-        ContractConfirmedPayload payload = new ContractConfirmedPayload(
-                contract.getId(), contract.getInquiryId(), contract.getQuantity(), contract.getAmount(),
-                contract.getCurrency() != null ? contract.getCurrency() : "CNY",
-                contract.getDeliveryTerms(), contract.getDeliveryPlace(), contract.getDeliveryDate(),
-                contract.getBuyerTenantId(), contract.getSupplierTenantId(), contract.getCreateBy());
-
-        // messageId 贴 UUID：消费端 event_id 幂等键（合同建单幂等由 contract_id 查重兜底）
-        String messageId = UUID.randomUUID().toString();
+    public void publish(String messageId, ContractConfirmedPayload payload) {
+        // 1. CorrelationData 以 messageId 关联本次发送，用于接收 broker confirm / return 结果
+        CorrelationData correlationData = new CorrelationData(messageId);
+        // 2. 贴 messageId + 持久化消息（broker 重启不丢）
         MessagePostProcessor postProcessor = msg -> {
             msg.getMessageProperties().setMessageId(messageId);
-            // 持久化消息：broker 重启不丢
             msg.getMessageProperties().setDeliveryMode(MessageDeliveryMode.PERSISTENT);
             return msg;
         };
         try {
-            rabbitTemplate.convertAndSend(EXCHANGE, ROUTING_KEY, payload, postProcessor);
-            log.warn("发送消息: 合同确认事件, contractId={}, messageId={}", contract.getId(), messageId);
+            // 3. 发送并等待 broker 确认（publisher-confirm-type: correlated 已由 yml 配置）
+            rabbitTemplate.convertAndSend(EXCHANGE, ROUTING_KEY, payload, postProcessor, correlationData);
+            CorrelationData.Confirm confirm = correlationData.getFuture()
+                    .get(CONFIRM_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+            // 3a. 未确认（交换机不存在/落盘失败等）→ 抛出交由 Outbox 重试
+            if (!confirm.isAck()) {
+                throw new IllegalStateException("broker 未确认消息: " + confirm.getReason());
+            }
+            // 3b. 消息被退回（交换机存在但无队列绑定）→ 同样视为发送失败，不能标记已发送
+            ReturnedMessage returned = correlationData.getReturned();
+            if (returned != null) {
+                throw new IllegalStateException("消息未路由到队列: replyCode=" + returned.getReplyCode()
+                        + ", replyText=" + returned.getReplyText());
+            }
+        } catch (InterruptedException e) {
+            // 恢复中断标记，交由 Outbox 按失败重试
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("等待 broker 确认被中断", e);
+        } catch (IllegalStateException e) {
+            throw e;
         } catch (Exception e) {
-            // 发送失败仅记日志：交付域 Feign 重查兜底，不阻断合同签署主事务
-            log.error("合同确认事件发送失败: contractId={}", contract.getId(), e);
+            throw new IllegalStateException("发送合同确认事件失败: " + e.getMessage(), e);
         }
     }
 }

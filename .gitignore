@@ -14,6 +14,7 @@ out/
 
 # 编辑器 / 系统
 .idea/
+.openidea/
 .vscode/
 .DS_Store
 *.iml

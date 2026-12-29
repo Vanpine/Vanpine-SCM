@@ -159,6 +159,43 @@ public final class SystemConstants {
      */
     public static final long RISK_INTEL_OVERVIEW_CACHE_TTL = 60L;
     /**
+     * 本地消息事务表（Outbox）扫描批量：单轮最多领取多少条待发送事件。
+     * <p>
+     * 领取走短事务（行锁只在领取瞬间持有），100 条足够覆盖日常峰值，
+     * 又不至于一轮发送耗时过长导致卡死回收阈值被误触发。
+     */
+    public static final int OUTBOX_SCAN_BATCH_SIZE = 100;
+    /**
+     * Outbox 最大重试次数：发送失败累计达到该次数后进入失败终态，
+     * 不再自动重试，由平台超管在运维接口人工重放。
+     */
+    public static final int OUTBOX_MAX_RETRY = 5;
+    /**
+     * Outbox 重试退避（秒）：下标为第 N 次失败后等待的秒数。
+     * <p>10s → 1min → 5min → 30min → 30min，覆盖 broker 短抖动到较长故障窗口。</p>
+     */
+    public static final long[] OUTBOX_RETRY_BACKOFF_SECONDS = {10L, 60L, 300L, 1800L, 1800L};
+    /**
+     * Outbox「发送中」卡死回收阈值（秒）：超过该时间未更新视为发送方已崩溃，
+     * 回收为待发送并计一次重试（消费端幂等，重复投递安全）。
+     */
+    public static final long OUTBOX_SENDING_TIMEOUT_SECONDS = 120L;
+    /**
+     * Outbox 已发送事件保留天数：每日清理删除超期已发送事件；
+     * 失败终态事件永久保留，直到人工重放或处理。
+     */
+    public static final int OUTBOX_SENT_RETENTION_DAYS = 7;
+    /** Outbox 清理单批条数：分批删除，避免一次删太多锁表/长事务 */
+    public static final int OUTBOX_CLEANUP_BATCH_SIZE = 1000;
+    /** Outbox 待发送事件最老年龄告警阈值（秒）：超过则打告警日志 */
+    public static final long OUTBOX_PENDING_ALERT_SECONDS = 60L;
+    /**
+     * Outbox 单轮扫描时间预算（毫秒）：超过后释放剩余领取记录，下一轮再发。
+     * 必须显著小于 {@link #OUTBOX_SENDING_TIMEOUT_SECONDS}：避免单轮发送过久，
+     * 被其他实例的卡死回收误判为「发送方崩溃」而重复认领。
+     */
+    public static final long OUTBOX_ROUND_TIME_BUDGET_MILLIS = 30_000L;
+    /**
      * 地缘情报采集锁 TTL（秒）—— 按源分档，都取「调度周期 - 1 分钟」，
      * 保证锁不跨轮次残留，同时覆盖单次采集（含限频等待与指数退避）的最长耗时。
      * <p>GDELT/GDACS/RSS 新闻每 15 分钟一轮；联邦公报每 30 分钟。
